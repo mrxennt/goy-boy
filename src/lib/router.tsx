@@ -25,6 +25,10 @@ function snapshot() {
   const hash = window.location.hash;
   if (hash.startsWith('#/')) return hash.slice(1);
 
+  /* Supabase appends the magic-link session as `#access_token=…`. The router
+     reads the hash too, so treat that as the chat route instead of a 404. */
+  if (/(access_token|refresh_token|error_description|error_code)=/.test(hash)) return '/chat';
+
   let path = window.location.pathname;
   if (BASE !== '/' && path.startsWith(BASE)) path = `/${path.slice(BASE.length)}`;
   if (!path.startsWith('/')) path = `/${path}`;

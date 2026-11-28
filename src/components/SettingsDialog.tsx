@@ -165,8 +165,8 @@ export function SettingsDialog({ onClose }: { onClose: () => void }) {
         <section className="settings-group">
           <h3>Daten</h3>
           <p className="muted small">
-            Profil, Favoriten, Rekorde und Erfolge liegen ausschließlich in deinem Browser (LocalStorage). Es gibt
-            keinen Server und keine Anmeldung.
+            Profil, Favoriten, Rekorde und Erfolge liegen ausschließlich in deinem Browser (LocalStorage). Nur der
+            optionale Chat nutzt ein Konto und einen Server.
           </p>
           <div className="data-actions">
             <button type="button" className="btn btn-ghost btn-sm" onClick={downloadProfile}>

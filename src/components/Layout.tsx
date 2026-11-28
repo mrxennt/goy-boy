@@ -11,6 +11,7 @@ const NAV_ITEMS = [
   { to: '/categories', label: 'Kategorien' },
   { to: '/favorites', label: 'Favoriten' },
   { to: '/recent', label: 'Zuletzt gespielt' },
+  { to: '/chat', label: 'Chat' },
 ];
 
 export function Layout({ children }: { children: ReactNode }) {
@@ -151,6 +152,9 @@ export function Layout({ children }: { children: ReactNode }) {
                 {item.label}
               </Link>
             ))}
+            <Link to="/chat" className="mobile-link" onClick={() => setMenuOpen(false)}>
+              Chat
+            </Link>
             <Link to="/profile" className="mobile-link" onClick={() => setMenuOpen(false)}>
               Profil & Erfolge
             </Link>
@@ -185,7 +189,7 @@ export function Layout({ children }: { children: ReactNode }) {
             <Link to="/profile">Profil</Link>
           </div>
           <p className="muted tiny">
-            Keine Anmeldung, kein Server, keine Tracker. Alle Spielstände bleiben lokal in deinem Browser.
+            Spiele ohne Anmeldung, Spielstände lokal im Browser. Der Chat ist optional und braucht ein Konto.
           </p>
         </div>
       </footer>

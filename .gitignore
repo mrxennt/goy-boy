@@ -5,3 +5,6 @@ dist-ssr
 dev.log
 .DS_Store
 .freebuff
+.env
+.env.*
+!.env.example

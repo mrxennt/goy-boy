@@ -1152,7 +1152,7 @@
     max-width: none;
   }
 
-  .chat-msg.is-open .chat-msg-tools {
+  .chat-msg-tools.is-open {
     display: flex;
   }
 
@@ -1160,7 +1160,7 @@
     display: inline-flex;
   }
 
-  .chat-msg.is-open .chat-msg-more {
+  .chat-msg-more[aria-expanded='true'] {
     color: var(--violet-soft);
   }
 }
@@ -1168,5 +1168,16 @@
 @media (max-width: 560px) {
   .chat-shell {
     height: calc(100dvh - 96px);
+  }
+}
+
+/* Keep the back arrow hidden on wide screens; .btn would otherwise win. */
+.chat-main-head .chat-back {
+  display: none;
+}
+
+@media (max-width: 880px) {
+  .chat-main-head .chat-back {
+    display: inline-flex;
   }
 }

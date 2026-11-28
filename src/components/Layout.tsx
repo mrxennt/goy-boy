@@ -4,6 +4,8 @@ import { levelOf, useAppState } from '../lib/store';
 import { SettingsDialog } from './SettingsDialog';
 import { Toasts } from './Toasts';
 import { sfx } from '../lib/sound';
+import { supabase } from '../lib/supabase';
+import { CHAT_NOTIFY_KEY, UNREAD_EVENT, chatNotifyEnabled } from '../chat/unreadBus';
 
 const NAV_ITEMS = [
   { to: '/', label: 'Home' },
@@ -21,6 +23,97 @@ export function Layout({ children }: { children: ReactNode }) {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
   const [query, setQuery] = useState(route.query.get('q') ?? '');
+  const [unreadTotal, setUnreadTotal] = useState(0);
+  const mutedRef = useRef(new Map<string, number>());
+  const userIdRef = useRef<string | null>(null);
+  const routeRef = useRef(route.path);
+  routeRef.current = route.path;
+
+  /* Unread counts run in the shell, not in the chat page, so a message is
+     visible from the games list too. RLS decides which rows are counted. */
+  useEffect(() => {
+    const db = supabase;
+    if (!db) return;
+    let alive = true;
+
+    const refreshMuted = async () => {
+      const { data } = await db.from('conversation_members').select('conversation_id, muted_until');
+      const next = new Map<string, number>();
+      for (const row of (data ?? []) as { conversation_id: string; muted_until: string | null }[]) {
+        if (row.muted_until) next.set(row.conversation_id, new Date(row.muted_until).getTime());
+      }
+      mutedRef.current = next;
+    };
+
+    const refresh = async () => {
+      const { data: sessionData } = await db.auth.getSession();
+      userIdRef.current = sessionData.session?.user.id ?? null;
+      if (!userIdRef.current) {
+        if (alive) setUnreadTotal(0);
+        return;
+      }
+      const { data, error } = await db.rpc('unread_counts');
+      if (error || !alive) return;
+      const rows = (data ?? []) as { unread_count: number }[];
+      setUnreadTotal(rows.reduce((sum, row) => sum + (Number(row.unread_count) || 0), 0));
+    };
+
+    void refresh();
+    void refreshMuted();
+
+    const onUnread = () => {
+      void refresh();
+      void refreshMuted();
+    };
+    window.addEventListener(UNREAD_EVENT, onUnread);
+
+    const { data: authSub } = db.auth.onAuthStateChange(() => {
+      void refresh();
+      void refreshMuted();
+    });
+
+    const channel = db
+      .channel('shell:inbox')
+      .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'messages' }, (payload) => {
+        const row = payload.new as { conversation_id?: string; sender_id?: string | null; body?: string | null };
+        if (!row.conversation_id || row.sender_id === userIdRef.current) return;
+        void refresh();
+
+        const mutedUntil = mutedRef.current.get(row.conversation_id) ?? 0;
+        if (mutedUntil > Date.now()) return;
+        if (!chatNotifyEnabled()) return;
+        if (!document.hidden && routeRef.current === '/chat') return;
+
+        sfx.message();
+        if (document.hidden && 'Notification' in window && Notification.permission === 'granted') {
+          try {
+            const note = new Notification('Neue Nachricht', {
+              body: (row.body ?? 'Jemand hat geschrieben.').slice(0, 120),
+              icon: `${import.meta.env.BASE_URL}icon-192.png`,
+              tag: `chat-${row.conversation_id}`,
+            });
+            note.onclick = () => {
+              window.focus();
+              note.close();
+            };
+          } catch {
+            /* some browsers block constructor notifications */
+          }
+        }
+      })
+      .subscribe();
+
+    return () => {
+      alive = false;
+      window.removeEventListener(UNREAD_EVENT, onUnread);
+      authSub.subscription.unsubscribe();
+      void db.removeChannel(channel);
+    };
+  }, []);
+
+  useEffect(() => {
+    document.title = unreadTotal > 0 ? `(${unreadTotal > 99 ? '99+' : unreadTotal}) GOY BOY` : 'GOY BOY — Click. Play. Have Fun.';
+  }, [unreadTotal]);
 
   useEffect(() => {
     setMenuOpen(false);
@@ -84,6 +177,11 @@ export function Layout({ children }: { children: ReactNode }) {
                 onMouseEnter={() => sfx.hover()}
               >
                 {item.label}
+                {item.to === '/chat' && unreadTotal > 0 ? (
+                  <span className="nav-badge" aria-label={`${unreadTotal} ungelesene Nachrichten`}>
+                    {unreadTotal > 99 ? '99+' : unreadTotal}
+                  </span>
+                ) : null}
               </Link>
             ))}
           </nav>
@@ -150,6 +248,9 @@ export function Layout({ children }: { children: ReactNode }) {
             {NAV_ITEMS.map((item) => (
               <Link key={item.to} to={item.to} className="mobile-link" onClick={() => setMenuOpen(false)}>
                 {item.label}
+                {item.to === '/chat' && unreadTotal > 0 ? (
+                  <span className="nav-badge">{unreadTotal > 99 ? '99+' : unreadTotal}</span>
+                ) : null}
               </Link>
             ))}
             <Link to="/chat" className="mobile-link" onClick={() => setMenuOpen(false)}>

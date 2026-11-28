@@ -18,6 +18,7 @@ export type MessageRow = {
   created_at: string;
   edited_at: string | null;
   deleted_at: string | null;
+  reply_to: string | null;
 };
 
 export type Conversation = {
@@ -29,6 +30,29 @@ export type Conversation = {
   lastMessage: MessageRow | null;
   lastReadAt: string;
   unreadCount: number;
+  mutedUntil: string | null;
+  pinnedMessageId: string | null;
+};
+
+export type ReactionRow = {
+  message_id: string;
+  user_id: string;
+  emoji: string;
+};
+
+export type PollOption = {
+  id: string;
+  label: string;
+  votes: number;
+  mine: boolean;
+};
+
+export type Poll = {
+  id: string;
+  question: string;
+  created_at: string;
+  options: PollOption[];
+  totalVotes: number;
 };
 
 export const REPORT_REASONS = [

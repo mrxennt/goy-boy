@@ -69,6 +69,10 @@ const RECIPES: Record<string, Tone[]> = {
   hit: [{ freq: 180, to: 60, dur: 0.14, type: 'square', gain: 0.12 }],
   pick: [{ freq: 660, to: 990, dur: 0.08, type: 'sine', gain: 0.12 }],
   error: [{ freq: 220, to: 160, dur: 0.14, type: 'square', gain: 0.1 }],
+  message: [
+    { freq: 784, dur: 0.12, type: 'sine', gain: 0.16 },
+    { freq: 1046, dur: 0.18, type: 'sine', gain: 0.14, delay: 0.11 },
+  ],
   level: [
     { freq: 659, dur: 0.1, type: 'sine', gain: 0.14 },
     { freq: 880, dur: 0.1, type: 'sine', gain: 0.14, delay: 0.09 },
@@ -115,6 +119,7 @@ export const sfx = {
   pick: () => playSfx('pick'),
   error: () => playSfx('error'),
   start: () => playSfx('start'),
+  message: () => playSfx('message'),
 };
 
 /** A slow, quiet ambient pad — only runs when the user turns music on. */

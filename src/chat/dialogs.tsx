@@ -1,4 +1,4 @@
-import { useState, type FormEvent, type ReactNode } from 'react';
+import { useEffect, useState, type FormEvent, type ReactNode } from 'react';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { friendlyError, REPORT_REASONS, type MessageRow, type ProfileRow, type ReportReason } from './types';
 import { sfx } from '../lib/sound';
@@ -139,6 +139,30 @@ export function ProfileDialog({
   const [name, setName] = useState(profile.display_name ?? '');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [password, setPassword] = useState('');
+  const [passwordRepeat, setPasswordRepeat] = useState('');
+  const [passwordNote, setPasswordNote] = useState<string | null>(null);
+
+  const changePassword = async (): Promise<boolean> => {
+    if (!password) return true;
+    if (password.length < 8) {
+      setError('Das neue Passwort braucht mindestens 8 Zeichen.');
+      return false;
+    }
+    if (password !== passwordRepeat) {
+      setError('Die beiden Passwörter sind nicht gleich.');
+      return false;
+    }
+    const { error: updateError } = await client.auth.updateUser({ password });
+    if (updateError) {
+      setError(friendlyError(updateError.message));
+      return false;
+    }
+    setPassword('');
+    setPasswordRepeat('');
+    setPasswordNote('Passwort geändert. Andere Geräte bleiben angemeldet.');
+    return true;
+  };
 
   const submit = async (event: FormEvent) => {
     event.preventDefault();
@@ -156,6 +180,7 @@ export function ProfileDialog({
         .eq('id', profile.id);
       if (updateError) throw updateError;
       onSaved({ ...profile, username: cleanUsername, display_name: name.trim().slice(0, 40) });
+      if (!(await changePassword())) return;
       sfx.point();
       onClose();
     } catch (failure) {
@@ -178,6 +203,27 @@ export function ProfileDialog({
           <input value={name} maxLength={40} onChange={(event) => setName(event.target.value)} placeholder="Wie dich andere sehen" />
         </label>
         <p className="muted tiny">Andere sehen nur deinen Benutzernamen. Der ist der Weg, über den man dich im Chat findet.</p>
+        <div className="chat-form-sep" />
+        <label className="field">
+          <span>Neues Passwort (optional)</span>
+          <input
+            type="password"
+            value={password}
+            autoComplete="new-password"
+            onChange={(event) => setPassword(event.target.value)}
+            placeholder="leer lassen, um nichts zu ändern"
+          />
+        </label>
+        <label className="field">
+          <span>Neues Passwort wiederholen</span>
+          <input
+            type="password"
+            value={passwordRepeat}
+            autoComplete="new-password"
+            onChange={(event) => setPasswordRepeat(event.target.value)}
+          />
+        </label>
+        {passwordNote ? <p className="muted small">{passwordNote}</p> : null}
         {error ? <p className="chat-error">{error}</p> : null}
         <div className="modal-foot">
           <button type="button" className="btn btn-ghost" onClick={onClose} disabled={busy}>
@@ -267,6 +313,155 @@ export function ReportDialog({
           </div>
         </form>
       )}
+    </Modal>
+  );
+}
+
+/* ------------------------------------------------------------ invite links */
+
+export function InviteDialog({
+  client,
+  conversationId,
+  title,
+  onClose,
+}: {
+  client: SupabaseClient;
+  conversationId: string;
+  title: string;
+  onClose: () => void;
+}) {
+  const [link, setLink] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [copied, setCopied] = useState(false);
+
+  useEffect(() => {
+    let cancelled = false;
+    void client
+      .rpc('create_invite', { p_conversation: conversationId })
+      .then(({ data, error: rpcError }) => {
+        if (cancelled) return;
+        if (rpcError) {
+          setError(friendlyError(rpcError.message));
+          return;
+        }
+        setLink(`${window.location.origin}${import.meta.env.BASE_URL}#/chat?join=${String(data)}`);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [client, conversationId]);
+
+  const copy = async () => {
+    if (!link) return;
+    try {
+      await navigator.clipboard.writeText(link);
+      setCopied(true);
+      sfx.point();
+    } catch {
+      setError('Kopieren ging nicht — markiere den Link und kopiere ihn selbst.');
+    }
+  };
+
+  return (
+    <Modal title={`Einladung · ${title}`} onClose={onClose}>
+      <div className="chat-form">
+        <p className="muted small">Wer den Link öffnet und angemeldet ist, landet direkt in der Gruppe. Gültig für 7 Tage.</p>
+        {error ? <p className="chat-error">{error}</p> : null}
+        {link ? (
+          <>
+            <input readOnly value={link} onFocus={(event) => event.currentTarget.select()} aria-label="Einladungslink" />
+            <div className="modal-foot">
+              <button type="button" className="btn btn-ghost" onClick={onClose}>
+                Schließen
+              </button>
+              <button type="button" className="btn btn-primary" onClick={() => void copy()}>
+                {copied ? 'Kopiert ✓' : 'Link kopieren'}
+              </button>
+            </div>
+          </>
+        ) : !error ? (
+          <p className="muted small">Link wird erzeugt…</p>
+        ) : null}
+      </div>
+    </Modal>
+  );
+}
+
+/* ---------------------------------------------------------------- polls */
+
+export function PollDialog({
+  client,
+  conversationId,
+  onClose,
+  onCreated,
+}: {
+  client: SupabaseClient;
+  conversationId: string;
+  onClose: () => void;
+  onCreated: () => void;
+}) {
+  const [question, setQuestion] = useState('');
+  const [options, setOptions] = useState(['', '', '', '']);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const submit = async (event: FormEvent) => {
+    event.preventDefault();
+    const cleaned = options.map((option) => option.trim()).filter(Boolean);
+    if (!question.trim()) {
+      setError('Die Umfrage braucht eine Frage.');
+      return;
+    }
+    if (cleaned.length < 2) {
+      setError('Mindestens zwei Antworten.');
+      return;
+    }
+    setBusy(true);
+    setError(null);
+    const { error: rpcError } = await client.rpc('create_poll', {
+      p_conversation: conversationId,
+      p_question: question.trim(),
+      p_options: cleaned,
+    });
+    setBusy(false);
+    if (rpcError) {
+      setError(friendlyError(rpcError.message));
+      return;
+    }
+    sfx.point();
+    onCreated();
+    onClose();
+  };
+
+  return (
+    <Modal title="Neue Umfrage" onClose={onClose}>
+      <form onSubmit={submit} className="chat-form">
+        <label className="field">
+          <span>Frage</span>
+          <input value={question} maxLength={200} autoFocus onChange={(event) => setQuestion(event.target.value)} placeholder="Wer kommt am Samstag?" />
+        </label>
+        {options.map((option, index) => (
+          <label className="field" key={index}>
+            <span>Antwort {index + 1}{index > 1 ? ' (optional)' : ''}</span>
+            <input
+              value={option}
+              maxLength={80}
+              onChange={(event) =>
+                setOptions((previous) => previous.map((value, i) => (i === index ? event.target.value : value)))
+              }
+            />
+          </label>
+        ))}
+        {error ? <p className="chat-error">{error}</p> : null}
+        <div className="modal-foot">
+          <button type="button" className="btn btn-ghost" onClick={onClose} disabled={busy}>
+            Abbrechen
+          </button>
+          <button type="submit" className="btn btn-primary" disabled={busy}>
+            {busy ? 'Erstelle…' : 'Umfrage starten'}
+          </button>
+        </div>
+      </form>
     </Modal>
   );
 }

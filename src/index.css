@@ -3200,3 +3200,69 @@ ol {
     justify-content: space-between;
   }
 }
+
+/* ---------- iPad / iOS / touch ---------- */
+
+html {
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
+}
+
+body {
+  overscroll-behavior-y: contain;
+  -webkit-tap-highlight-color: transparent;
+}
+
+button,
+a,
+input,
+select,
+textarea {
+  touch-action: manipulation;
+}
+
+/* iOS Safari zooms into any field below 16px: keep fields readable instead. */
+@media (max-width: 1180px) {
+  input,
+  textarea,
+  select {
+    font-size: 16px;
+  }
+}
+
+/* Safe areas on notched iPads and phones in landscape. */
+@supports (padding: max(0px)) {
+  .nav-inner {
+    padding-left: max(14px, env(safe-area-inset-left));
+    padding-right: max(14px, env(safe-area-inset-right));
+  }
+  .page,
+  .footer-inner {
+    padding-left: max(16px, env(safe-area-inset-left));
+    padding-right: max(16px, env(safe-area-inset-right));
+  }
+  .page {
+    padding-bottom: max(48px, env(safe-area-inset-bottom));
+  }
+}
+
+/* Touch devices have no hover: drop hover-only lift and glow states. */
+@media (hover: none), (pointer: coarse) {
+  .game-card:hover,
+  .btn:hover,
+  .nav-link:hover {
+    transform: none;
+  }
+  .chat-report,
+  .chat-msg-tools {
+    opacity: 1;
+  }
+}
+
+/* Prevent bounce-scroll from dragging fixed panels around on iPad. */
+@media (max-width: 1180px) {
+  .chat-thread {
+    overscroll-behavior: contain;
+    -webkit-overflow-scrolling: touch;
+  }
+}

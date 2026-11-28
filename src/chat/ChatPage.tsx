@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { Session, SupabaseClient } from '@supabase/supabase-js';
 import { supabase, supabaseConfigured } from '../lib/supabase';
-import { Link } from '../lib/router';
+import { Link, navigate, useRoute } from '../lib/router';
 import { AuthPanel } from './AuthPanel';
 import { sfx } from '../lib/sound';
 import { pushToast } from '../lib/toast';
@@ -12,9 +12,12 @@ import {
   type Conversation,
   type Member,
   type MessageRow,
+  type Poll,
   type ProfileRow,
+  type ReactionRow,
 } from './types';
-import { NewChatDialog, ProfileDialog, ReportDialog } from './dialogs';
+import { InviteDialog, NewChatDialog, PollDialog, ProfileDialog, ReportDialog } from './dialogs';
+import { CHAT_NOTIFY_KEY, announceUnreadChange, chatNotifyEnabled } from './unreadBus';
 import './chat.css';
 
 type MemberRow = {
@@ -28,7 +31,8 @@ type MembershipRow = {
   conversation_id: string;
   role: 'owner' | 'admin' | 'member';
   last_read_at: string;
-  conversations: { id: string; kind: 'dm' | 'group'; title: string | null };
+  muted_until: string | null;
+  conversations: { id: string; kind: 'dm' | 'group'; title: string | null; pinned_message_id: string | null };
 };
 
 type UnreadCountRow = {
@@ -37,10 +41,7 @@ type UnreadCountRow = {
 };
 
 const BASE_TITLE = 'GOY BOY — Click. Play. Have Fun.';
-
-function unreadTitle(count: number): string {
-  return count > 0 ? `(${count > 99 ? '99+' : count}) GOY BOY` : BASE_TITLE;
-}
+const QUICK_EMOJI = ['👍', '❤️', '😂', '🔥'];
 
 function timeLabel(iso: string): string {
   const date = new Date(iso);
@@ -49,6 +50,10 @@ function timeLabel(iso: string): string {
     date.getDate() === today.getDate() && date.getMonth() === today.getMonth() && date.getFullYear() === today.getFullYear();
   if (sameDay) return date.toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' });
   return date.toLocaleDateString('de-DE', { day: '2-digit', month: '2-digit' });
+}
+
+function isFuture(iso: string | null): boolean {
+  return Boolean(iso) && new Date(iso!).getTime() > Date.now();
 }
 
 function byRecency(a: Conversation, b: Conversation): number {
@@ -76,32 +81,8 @@ function SetupNotice() {
         <span className="eyebrow">Chat</span>
         <h1>Fast fertig – der Chat braucht noch sein Backend</h1>
         <p className="muted">
-          Der Code ist gebaut, aber dieses Projekt hat noch kein verbundenes Supabase-Projekt. Drei Schritte, dann läuft
-          er:
-        </p>
-        <ol className="chat-setup-steps">
-          <li>
-            <b>Supabase-Projekt anlegen oder entsperren</b>
-            <span>Das kostenlose Kontingent reicht für den Anfang. Ein pausiertes Projekt zuerst im Dashboard wecken.</span>
-          </li>
-          <li>
-            <b>SQL ausführen</b>
-            <span>
-              <code>supabase/migrations/20261128000100_chat_schema.sql</code> und danach{' '}
-              <code>20261128000200_chat_realtime.sql</code> im SQL Editor ausführen.
-            </span>
-          </li>
-          <li>
-            <b>Zugangsdaten eintragen</b>
-            <span>
-              <code>.env</code> mit <code>VITE_SUPABASE_URL</code> und <code>VITE_SUPABASE_ANON_KEY</code> füllen
-              (Vorlage: <code>.env.example</code>) und neu bauen.
-            </span>
-          </li>
-        </ol>
-        <p className="muted tiny">
-          Der Anon-Key ist öffentlich und wird durch RLS abgesichert. Der Service-Role-Key gehört niemals in dieses
-          Projekt.
+          Der Code ist gebaut, aber dieses Projekt hat noch kein verbundenes Supabase-Projekt. Trage die URL und den
+          Anon-Key in <code>.env</code> ein und spiele die Migrationen aus <code>supabase/migrations</code> ein.
         </p>
       </div>
     </div>
@@ -152,6 +133,9 @@ function ChatApp({ client }: { client: SupabaseClient }) {
 
 function Workspace({ client, session }: { client: SupabaseClient; session: Session }) {
   const userId = session.user.id;
+  const route = useRoute();
+  const joinToken = route.query.get('join');
+
   const [profile, setProfile] = useState<ProfileRow | null>(null);
   const [profileMissing, setProfileMissing] = useState(false);
   const [conversations, setConversations] = useState<Conversation[]>([]);
@@ -164,6 +148,17 @@ function Workspace({ client, session }: { client: SupabaseClient; session: Sessi
   const [reportTarget, setReportTarget] = useState<MessageRow | null>(null);
   const [typing, setTyping] = useState<string | null>(null);
   const [isAdmin, setIsAdmin] = useState(false);
+  const [mobileView, setMobileView] = useState<'list' | 'thread'>('list');
+  const [replyTo, setReplyTo] = useState<MessageRow | null>(null);
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [editDraft, setEditDraft] = useState('');
+  const [reactions, setReactions] = useState<ReactionRow[]>([]);
+  const [pinned, setPinned] = useState<MessageRow | null>(null);
+  const [polls, setPolls] = useState<Poll[]>([]);
+  const [inviteOpen, setInviteOpen] = useState(false);
+  const [pollOpen, setPollOpen] = useState(false);
+  const [online, setOnline] = useState<Set<string>>(new Set());
+  const [notifyOn, setNotifyOn] = useState(chatNotifyEnabled());
 
   const activeRef = useRef<string | null>(null);
   activeRef.current = activeId;
@@ -204,7 +199,7 @@ function Workspace({ client, session }: { client: SupabaseClient; session: Sessi
     try {
       const { data, error } = await client
         .from('conversation_members')
-        .select('conversation_id, role, last_read_at, conversations!inner(id, kind, title)')
+        .select('conversation_id, role, last_read_at, muted_until, conversations!inner(id, kind, title, pinned_message_id)')
         .eq('user_id', userId);
       if (error) throw error;
 
@@ -262,12 +257,17 @@ function Workspace({ client, session }: { client: SupabaseClient; session: Sessi
         return {
           id: row.conversation_id,
           kind: row.conversations.kind,
-          title: row.conversations.kind === 'group' ? row.conversations.title ?? 'Gruppe' : displayName(other ?? { username: 'Chat', display_name: null }),
+          title:
+            row.conversations.kind === 'group'
+              ? row.conversations.title ?? 'Gruppe'
+              : displayName(other ?? { username: 'Chat', display_name: null }),
           role: row.role,
           members,
           lastMessage,
           lastReadAt: row.last_read_at,
           unreadCount,
+          mutedUntil: row.muted_until,
+          pinnedMessageId: row.conversations.pinned_message_id,
         };
       });
 
@@ -285,7 +285,7 @@ function Workspace({ client, session }: { client: SupabaseClient; session: Sessi
     void loadConversations();
   }, [loadConversations]);
 
-  /* Inbox: any visible insert can change the order or the unread dot. */
+  /* Inbox: inserts change order, unread counts and pinned state. */
   useEffect(() => {
     const channel = client
       .channel('chat:inbox')
@@ -308,21 +308,42 @@ function Workspace({ client, session }: { client: SupabaseClient; session: Sessi
           return next.sort(byRecency);
         });
       })
+      .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'conversations' }, (payload) => {
+        const row = payload.new as { id: string; pinned_message_id: string | null };
+        setConversations((previous) =>
+          previous.map((item) => (item.id === row.id ? { ...item, pinnedMessageId: row.pinned_message_id } : item)),
+        );
+      })
       .subscribe();
     return () => {
       void client.removeChannel(channel);
     };
   }, [client, userId, loadConversations]);
 
-  /* Thread: history, live inserts/updates, read marker and typing channel. */
+  /* Pull-to-refresh-free read marker: only when the tab is actually visible. */
+  const markActiveRead = useCallback(() => {
+    const cid = activeRef.current;
+    if (!cid) return;
+    if (document.visibilityState !== 'visible') return;
+    void client.rpc('mark_read', { p_conversation: cid });
+    setConversations((previous) =>
+      previous.map((item) => (item.id === cid ? { ...item, unreadCount: 0, lastReadAt: new Date().toISOString() } : item)),
+    );
+    announceUnreadChange();
+  }, [client]);
+
+  /* Thread: history, live inserts/updates, reactions and typing. */
   useEffect(() => {
     if (!activeId) {
       setMessages([]);
+      setReactions([]);
       return;
     }
     let cancelled = false;
     setThreadLoading(true);
     setTyping(null);
+    setReplyTo(null);
+    setEditingId(null);
 
     void client
       .from('messages')
@@ -334,18 +355,26 @@ function Workspace({ client, session }: { client: SupabaseClient; session: Sessi
         if (cancelled) return;
         if (error) {
           toast('Nachrichten nicht geladen', friendlyError(error.message));
-        } else {
-          setMessages(((data ?? []) as MessageRow[]).slice().reverse());
+          setThreadLoading(false);
+          return;
         }
+        const rows = ((data ?? []) as MessageRow[]).slice().reverse();
+        setMessages(rows);
         setThreadLoading(false);
+        if (rows.length) {
+          void client
+            .from('message_reactions')
+            .select('message_id, user_id, emoji')
+            .in('message_id', rows.map((row) => row.id))
+            .then(({ data: reactionRows }) => {
+              if (!cancelled) setReactions((reactionRows ?? []) as ReactionRow[]);
+            });
+        } else {
+          setReactions([]);
+        }
       });
 
-    void client.rpc('mark_read', { p_conversation: activeId });
-    setConversations((previous) =>
-      previous.map((item) =>
-        item.id === activeId ? { ...item, unreadCount: 0, lastReadAt: new Date().toISOString() } : item,
-      ),
-    );
+    markActiveRead();
 
     const channel = client
       .channel(`messages:${activeId}`)
@@ -355,7 +384,7 @@ function Workspace({ client, session }: { client: SupabaseClient; session: Sessi
         (payload) => {
           const row = payload.new as MessageRow;
           setMessages((previous) => (previous.some((item) => item.id === row.id) ? previous : [...previous, row]));
-          if (row.sender_id !== userId) void client.rpc('mark_read', { p_conversation: activeId });
+          if (row.sender_id !== userId) markActiveRead();
         },
       )
       .on(
@@ -366,6 +395,28 @@ function Workspace({ client, session }: { client: SupabaseClient; session: Sessi
           setMessages((previous) => previous.map((item) => (item.id === row.id ? row : item)));
         },
       )
+      .subscribe();
+
+    const reactionsChannel = client
+      .channel(`reactions:${activeId}`)
+      .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'message_reactions' }, (payload) => {
+        const row = payload.new as ReactionRow;
+        setReactions((previous) =>
+          previous.some(
+            (item) => item.message_id === row.message_id && item.user_id === row.user_id && item.emoji === row.emoji,
+          )
+            ? previous
+            : [...previous, row],
+        );
+      })
+      .on('postgres_changes', { event: 'DELETE', schema: 'public', table: 'message_reactions' }, (payload) => {
+        const row = payload.old as ReactionRow;
+        setReactions((previous) =>
+          previous.filter(
+            (item) => !(item.message_id === row.message_id && item.user_id === row.user_id && item.emoji === row.emoji),
+          ),
+        );
+      })
       .subscribe();
 
     const typing = client.channel(`conv:${activeId}`, { config: { private: true } });
@@ -384,31 +435,150 @@ function Workspace({ client, session }: { client: SupabaseClient; session: Sessi
       if (typingTimer.current) window.clearTimeout(typingTimer.current);
       typingChannel.current = null;
       void client.removeChannel(channel);
+      void client.removeChannel(reactionsChannel);
       void client.removeChannel(typing);
     };
-  }, [client, activeId, userId, toast]);
+  }, [client, activeId, userId, toast, markActiveRead]);
+
+  /* Re-open the reader when the tab comes back to the foreground. */
+  useEffect(() => {
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') markActiveRead();
+    };
+    document.addEventListener('visibilitychange', onVisible);
+    return () => document.removeEventListener('visibilitychange', onVisible);
+  }, [markActiveRead]);
 
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ block: 'end' });
   }, [messages.length, activeId]);
 
+  /* Pinned message of the open chat. */
   const active = useMemo(
     () => conversations.find((item) => item.id === activeId) ?? null,
     [conversations, activeId],
   );
 
-  const unreadTotal = useMemo(
-    () => conversations.reduce((sum, conversation) => sum + conversation.unreadCount, 0),
-    [conversations],
+  useEffect(() => {
+    const pinnedId = active?.pinnedMessageId ?? null;
+    if (!pinnedId) {
+      setPinned(null);
+      return;
+    }
+    let cancelled = false;
+    void client
+      .from('messages')
+      .select('*')
+      .eq('id', pinnedId)
+      .maybeSingle()
+      .then(({ data }) => {
+        if (!cancelled) setPinned((data as MessageRow) ?? null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [client, active?.pinnedMessageId]);
+
+  /* Polls of the open chat. */
+  const loadPolls = useCallback(
+    async (cid: string) => {
+      const { data: pollRows } = await client
+        .from('polls')
+        .select('id, question, created_at')
+        .eq('conversation_id', cid)
+        .order('created_at', { ascending: false });
+      const rows = (pollRows ?? []) as { id: string; question: string; created_at: string }[];
+      if (!rows.length) {
+        setPolls([]);
+        return;
+      }
+      const ids = rows.map((row) => row.id);
+      const [optionsResult, votesResult] = await Promise.all([
+        client.from('poll_options').select('id, poll_id, label, position').in('poll_id', ids).order('position'),
+        client.from('poll_votes').select('poll_id, option_id, user_id').in('poll_id', ids),
+      ]);
+      const options = (optionsResult.data ?? []) as { id: string; poll_id: string; label: string }[];
+      const votes = (votesResult.data ?? []) as { poll_id: string; option_id: string; user_id: string }[];
+      setPolls(
+        rows.map((row) => {
+          const pollVotes = votes.filter((vote) => vote.poll_id === row.id);
+          return {
+            id: row.id,
+            question: row.question,
+            created_at: row.created_at,
+            totalVotes: pollVotes.length,
+            options: options
+              .filter((option) => option.poll_id === row.id)
+              .map((option) => ({
+                id: option.id,
+                label: option.label,
+                votes: pollVotes.filter((vote) => vote.option_id === option.id).length,
+                mine: pollVotes.some((vote) => vote.option_id === option.id && vote.user_id === userId),
+              })),
+          };
+        }),
+      );
+    },
+    [client, userId],
   );
 
-  /* Keep the tab title in sync so a new message is visible from any tab. */
   useEffect(() => {
-    document.title = unreadTitle(unreadTotal);
+    if (!activeId) {
+      setPolls([]);
+      return;
+    }
+    void loadPolls(activeId);
+    const channel = client
+      .channel(`polls:${activeId}`)
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'poll_votes' }, () => void loadPolls(activeId))
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'polls' }, () => void loadPolls(activeId))
+      .subscribe();
     return () => {
-      document.title = BASE_TITLE;
+      void client.removeChannel(channel);
     };
-  }, [unreadTotal]);
+  }, [client, activeId, loadPolls]);
+
+  /* Presence: small online dots in the sidebar. */
+  useEffect(() => {
+    const channel = client.channel('presence:chat', { config: { presence: { key: userId } } });
+    channel.on('presence', { event: 'sync' }, () => {
+      const state = channel.presenceState() as Record<string, unknown[]>;
+      const ids = new Set<string>();
+      Object.values(state).forEach((entries) => {
+        entries.forEach((entry) => {
+          const id = (entry as { user_id?: string }).user_id;
+          if (id) ids.add(id);
+        });
+      });
+      setOnline(ids);
+    });
+    channel.subscribe((status) => {
+      if (status === 'SUBSCRIBED') void channel.track({ user_id: userId, at: Date.now() });
+    });
+    return () => {
+      void client.removeChannel(channel);
+    };
+  }, [client, userId]);
+
+  /* Invite links land on #/chat?join=<token>. */
+  useEffect(() => {
+    if (!joinToken) return;
+    let cancelled = false;
+    void client.rpc('join_via_invite', { p_token: joinToken }).then(({ error }) => {
+      if (cancelled) return;
+      if (error) toast('Einladung ungültig', friendlyError(error.message));
+      else {
+        toast('Willkommen', 'Du bist der Gruppe beigetreten.');
+        sfx.point();
+      }
+      navigate('/chat', { replace: true });
+      void loadConversations();
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [client, joinToken, loadConversations, toast]);
+
   const membersById = useMemo(() => {
     const map = new Map<string, Member>();
     active?.members.forEach((member) => map.set(member.id, member));
@@ -417,9 +587,8 @@ function Workspace({ client, session }: { client: SupabaseClient; session: Sessi
 
   const openConversation = (id: string) => {
     setActiveId(id);
-    setConversations((previous) =>
-      previous.map((item) => (item.id === id ? { ...item, unreadCount: 0 } : item)),
-    );
+    setMobileView('thread');
+    setConversations((previous) => previous.map((item) => (item.id === id ? { ...item, unreadCount: 0 } : item)));
     sfx.click();
   };
 
@@ -440,16 +609,133 @@ function Workspace({ client, session }: { client: SupabaseClient; session: Sessi
     const body = draft.trim();
     if (!body || !activeId) return;
     setDraft('');
-    const { error } = await client
-      .from('messages')
-      .insert({ conversation_id: activeId, sender_id: userId, body: body.slice(0, 4000) });
+    const { error } = await client.from('messages').insert({
+      conversation_id: activeId,
+      sender_id: userId,
+      body: body.slice(0, 4000),
+      reply_to: replyTo?.id ?? null,
+    });
     if (error) {
       setDraft(body);
       toast('Nicht gesendet', friendlyError(error.message));
       sfx.error();
       return;
     }
+    setReplyTo(null);
     sfx.click();
+  };
+
+  const toggleReaction = async (messageId: string, emoji: string) => {
+    const mine = reactions.some(
+      (item) => item.message_id === messageId && item.user_id === userId && item.emoji === emoji,
+    );
+    if (mine) {
+      await client.from('message_reactions').delete().match({ message_id: messageId, user_id: userId, emoji });
+      return;
+    }
+    const { error } = await client
+      .from('message_reactions')
+      .insert({ message_id: messageId, user_id: userId, emoji });
+    if (error) toast('Reaktion fehlgeschlagen', friendlyError(error.message));
+  };
+
+  const startEdit = (message: MessageRow) => {
+    setEditingId(message.id);
+    setEditDraft(message.body ?? '');
+  };
+
+  const saveEdit = async (message: MessageRow) => {
+    const body = editDraft.trim();
+    if (!body) return;
+    const { error } = await client
+      .from('messages')
+      .update({ body: body.slice(0, 4000), edited_at: new Date().toISOString() })
+      .eq('id', message.id);
+    if (error) {
+      toast('Bearbeiten fehlgeschlagen', friendlyError(error.message));
+      return;
+    }
+    setEditingId(null);
+  };
+
+  const removeMessage = async (message: MessageRow) => {
+    if (!window.confirm('Diese Nachricht für alle entfernen?')) return;
+    const { error } = await client
+      .from('messages')
+      .update({ deleted_at: new Date().toISOString() })
+      .eq('id', message.id);
+    if (error) toast('Löschen fehlgeschlagen', friendlyError(error.message));
+  };
+
+  const pinMessage = async (message: MessageRow | null) => {
+    if (!active) return;
+    const { error } = await client.rpc('pin_message', {
+      p_conversation: active.id,
+      p_message: message ? message.id : null,
+    });
+    if (error) {
+      toast('Anpinnen fehlgeschlagen', friendlyError(error.message));
+      return;
+    }
+    setConversations((previous) =>
+      previous.map((item) =>
+        item.id === active.id ? { ...item, pinnedMessageId: message ? message.id : null } : item,
+      ),
+    );
+    if (!message) setPinned(null);
+  };
+
+  const vote = async (pollId: string, optionId: string) => {
+    const { error } = await client.rpc('vote_poll', { p_poll: pollId, p_option: optionId });
+    if (error) {
+      toast('Abstimmung fehlgeschlagen', friendlyError(error.message));
+      return;
+    }
+    if (activeId) void loadPolls(activeId);
+  };
+
+  const toggleMute = async () => {
+    if (!active) return;
+    const next = isFuture(active.mutedUntil) ? null : new Date(Date.now() + 8 * 3600 * 1000).toISOString();
+    const { error } = await client
+      .from('conversation_members')
+      .update({ muted_until: next })
+      .eq('conversation_id', active.id)
+      .eq('user_id', userId);
+    if (error) {
+      toast('Stummschalten fehlgeschlagen', friendlyError(error.message));
+      return;
+    }
+    setConversations((previous) =>
+      previous.map((item) => (item.id === active.id ? { ...item, mutedUntil: next } : item)),
+    );
+    announceUnreadChange();
+  };
+
+  const toggleNotify = async () => {
+    if (notifyOn) {
+      try {
+        window.localStorage.setItem(CHAT_NOTIFY_KEY, '0');
+      } catch {
+        /* ignore */
+      }
+      setNotifyOn(false);
+      return;
+    }
+    if ('Notification' in window && Notification.permission === 'default') {
+      try {
+        await Notification.requestPermission();
+      } catch {
+        /* permission prompt can be unavailable */
+      }
+    }
+    try {
+      window.localStorage.setItem(CHAT_NOTIFY_KEY, '1');
+    } catch {
+      /* ignore */
+    }
+    setNotifyOn(true);
+    sfx.point();
   };
 
   const blockPartner = async () => {
@@ -474,6 +760,7 @@ function Workspace({ client, session }: { client: SupabaseClient; session: Sessi
       return;
     }
     setActiveId(null);
+    setMobileView('list');
     void loadConversations();
   };
 
@@ -481,6 +768,34 @@ function Workspace({ client, session }: { client: SupabaseClient; session: Sessi
     await client.auth.signOut();
     setConversations([]);
     setMessages([]);
+    document.title = BASE_TITLE;
+  };
+
+  const reactionChips = (messageId: string) => {
+    const list = reactions.filter((reaction) => reaction.message_id === messageId);
+    if (!list.length) return null;
+    const groups = new Map<string, { count: number; mine: boolean }>();
+    for (const reaction of list) {
+      const group = groups.get(reaction.emoji) ?? { count: 0, mine: false };
+      group.count += 1;
+      if (reaction.user_id === userId) group.mine = true;
+      groups.set(reaction.emoji, group);
+    }
+    return (
+      <div className="chat-reactions">
+        {[...groups.entries()].map(([emoji, group]) => (
+          <button
+            key={emoji}
+            type="button"
+            className={`chat-reaction ${group.mine ? 'is-mine' : ''}`}
+            onClick={() => void toggleReaction(messageId, emoji)}
+            aria-label={`${emoji} ${group.count}`}
+          >
+            {emoji} {group.count}
+          </button>
+        ))}
+      </div>
+    );
   };
 
   if (profileMissing) {
@@ -497,6 +812,9 @@ function Workspace({ client, session }: { client: SupabaseClient; session: Sessi
     );
   }
 
+  const canModerate = Boolean(active && active.kind === 'group' && active.role !== 'member');
+  const muted = Boolean(active && isFuture(active.mutedUntil));
+
   return (
     <div className="page chat-page">
       <header className="chat-head">
@@ -509,7 +827,7 @@ function Workspace({ client, session }: { client: SupabaseClient; session: Sessi
         </p>
       </header>
 
-      <div className="chat-shell">
+      <div className="chat-shell" data-view={mobileView}>
         <aside className="chat-sidebar panel">
           <div className="chat-me">
             <span className="chat-avatar">{profile ? initials(displayName(profile)) : '…'}</span>
@@ -541,6 +859,7 @@ function Workspace({ client, session }: { client: SupabaseClient; session: Sessi
             {conversations.map((conversation) => {
               const other = conversation.kind === 'dm' ? conversation.members.find((member) => member.id !== userId) : null;
               const label = conversation.kind === 'dm' ? displayName(other ?? { username: conversation.title, display_name: null }) : conversation.title;
+              const isOnline = Boolean(other && online.has(other.id));
               return (
                 <button
                   key={conversation.id}
@@ -550,10 +869,14 @@ function Workspace({ client, session }: { client: SupabaseClient; session: Sessi
                 >
                   <span className="chat-avatar chat-avatar-sm">
                     {conversation.kind === 'group' ? '👥' : initials(label)}
+                    {isOnline ? <span className="chat-online-dot" aria-label="online" /> : null}
                   </span>
                   <span className="chat-item-body">
                     <span className="chat-item-top">
-                      <b>{label}</b>
+                      <b>
+                        {label}
+                        {isFuture(conversation.mutedUntil) ? <span className="chat-muted-mark" title="stumm"> 🔕</span> : null}
+                      </b>
                       <small className="muted tiny">
                         {conversation.lastMessage ? timeLabel(conversation.lastMessage.created_at) : ''}
                       </small>
@@ -582,6 +905,15 @@ function Workspace({ client, session }: { client: SupabaseClient; session: Sessi
           <div className="chat-sidebar-foot">
             <span className="muted tiny">{profile ? `@${profile.username}` : '…'}</span>
             <span className="chat-foot-links">
+              <button
+                type="button"
+                className={`icon-btn chat-bell ${notifyOn ? 'is-on' : ''}`}
+                onClick={() => void toggleNotify()}
+                title={notifyOn ? 'Benachrichtigungen aus' : 'Benachrichtigungen an'}
+                aria-label={notifyOn ? 'Benachrichtigungen ausschalten' : 'Benachrichtigungen einschalten'}
+              >
+                {notifyOn ? '🔔' : '🔕'}
+              </button>
               {isAdmin ? (
                 <Link to="/admin" className="chat-link">
                   Admin
@@ -598,8 +930,16 @@ function Workspace({ client, session }: { client: SupabaseClient; session: Sessi
           {active ? (
             <>
               <header className="chat-main-head">
-                <div>
-                  <b>{active.kind === 'dm' ? active.title : `👥 ${active.title}`}</b>
+                <button type="button" className="chat-back btn btn-ghost btn-sm" onClick={() => setMobileView('list')} aria-label="Zurück zur Liste">
+                  ←
+                </button>
+                <div className="chat-main-title">
+                  <b>
+                    {active.kind === 'dm' ? active.title : `👥 ${active.title}`}
+                    {active.kind === 'dm' && active.members.some((member) => member.id !== userId && online.has(member.id)) ? (
+                      <span className="chat-presence-text"> · online</span>
+                    ) : null}
+                  </b>
                   <span className="muted tiny">
                     {active.kind === 'dm'
                       ? 'Direktnachricht'
@@ -607,6 +947,17 @@ function Workspace({ client, session }: { client: SupabaseClient; session: Sessi
                   </span>
                 </div>
                 <div className="chat-main-actions">
+                  {active.kind === 'group' ? (
+                    <button type="button" className="btn btn-ghost btn-sm" onClick={() => setInviteOpen(true)}>
+                      Einladen
+                    </button>
+                  ) : null}
+                  <button type="button" className="btn btn-ghost btn-sm" onClick={() => setPollOpen(true)}>
+                    Umfrage
+                  </button>
+                  <button type="button" className="btn btn-ghost btn-sm" onClick={() => void toggleMute()}>
+                    {muted ? 'Laut' : 'Stumm'}
+                  </button>
                   {active.kind === 'dm' ? (
                     <button type="button" className="btn btn-ghost btn-sm" onClick={() => void blockPartner()}>
                       Blockieren
@@ -618,6 +969,58 @@ function Workspace({ client, session }: { client: SupabaseClient; session: Sessi
                 </div>
               </header>
 
+              {pinned ? (
+                <div className="chat-pinned">
+                  <span className="chat-pinned-mark" aria-hidden>
+                    📌
+                  </span>
+                  <div className="chat-pinned-body">
+                    <span className="muted tiny">Angepinnt</span>
+                    <span>{pinned.deleted_at ? 'Nachricht gelöscht' : pinned.body}</span>
+                  </div>
+                  {canModerate ? (
+                    <button type="button" className="chat-link" onClick={() => void pinMessage(null)}>
+                      Lösen
+                    </button>
+                  ) : null}
+                </div>
+              ) : null}
+
+              {polls.length ? (
+                <div className="chat-polls">
+                  {polls.map((poll) => (
+                    <article className="chat-poll" key={poll.id}>
+                      <b>{poll.question}</b>
+                      <div className="chat-poll-options">
+                        {poll.options.map((option) => {
+                          const share = poll.totalVotes ? Math.round((option.votes / poll.totalVotes) * 100) : 0;
+                          return (
+                            <button
+                              key={option.id}
+                              type="button"
+                              className={`chat-poll-option ${option.mine ? 'is-mine' : ''}`}
+                              onClick={() => void vote(poll.id, option.id)}
+                            >
+                              <span className="chat-poll-fill" style={{ width: `${share}%` }} aria-hidden />
+                              <span className="chat-poll-label">
+                                {option.mine ? '✓ ' : ''}
+                                {option.label}
+                              </span>
+                              <span className="chat-poll-count">
+                                {option.votes} · {share}%
+                              </span>
+                            </button>
+                          );
+                        })}
+                      </div>
+                      <span className="muted tiny">
+                        {poll.totalVotes} {poll.totalVotes === 1 ? 'Stimme' : 'Stimmen'}
+                      </span>
+                    </article>
+                  ))}
+                </div>
+              ) : null}
+
               <div className="chat-thread">
                 {threadLoading ? <p className="muted small">Lade Nachrichten…</p> : null}
                 {!threadLoading && !messages.length ? (
@@ -626,6 +1029,9 @@ function Workspace({ client, session }: { client: SupabaseClient; session: Sessi
                 {messages.map((message) => {
                   const mine = message.sender_id === userId;
                   const sender = message.sender_id ? membersById.get(message.sender_id) : null;
+                  const parent = message.reply_to ? messages.find((item) => item.id === message.reply_to) ?? null : null;
+                  const parentSender = parent?.sender_id ? membersById.get(parent.sender_id) : null;
+                  const editable = mine && !message.deleted_at && Date.now() - new Date(message.created_at).getTime() < 15 * 60 * 1000;
                   return (
                     <article key={message.id} className={`chat-msg ${mine ? 'is-mine' : ''}`}>
                       {!mine ? (
@@ -635,21 +1041,91 @@ function Workspace({ client, session }: { client: SupabaseClient; session: Sessi
                         {!mine && active.kind === 'group' ? (
                           <span className="chat-sender">{sender ? displayName(sender) : 'Unbekannt'}</span>
                         ) : null}
-                        <div className={`chat-bubble ${message.deleted_at ? 'is-deleted' : ''}`}>
-                          {message.deleted_at ? <em className="muted">Nachricht gelöscht</em> : message.body}
-                        </div>
-                        <span className="chat-msg-meta muted tiny">{timeLabel(message.created_at)}</span>
+                        {editingId === message.id ? (
+                          <div className="chat-edit">
+                            <textarea
+                              value={editDraft}
+                              rows={2}
+                              maxLength={4000}
+                              onChange={(event) => setEditDraft(event.target.value)}
+                            />
+                            <div className="chat-edit-actions">
+                              <button type="button" className="btn btn-ghost btn-sm" onClick={() => setEditingId(null)}>
+                                Abbrechen
+                              </button>
+                              <button type="button" className="btn btn-primary btn-sm" onClick={() => void saveEdit(message)}>
+                                Speichern
+                              </button>
+                            </div>
+                          </div>
+                        ) : (
+                          <div className={`chat-bubble ${message.deleted_at ? 'is-deleted' : ''}`}>
+                            {message.reply_to ? (
+                              <span className="chat-reply-quote">
+                                ↩ {parent ? `${parentSender ? displayName(parentSender) : 'Unbekannt'}: ${parent.body?.slice(0, 90) ?? 'Nachricht'}` : 'Nachricht'}
+                              </span>
+                            ) : null}
+                            {message.deleted_at ? <em className="muted">Nachricht gelöscht</em> : message.body}
+                          </div>
+                        )}
+                        {reactionChips(message.id)}
+                        <span className="chat-msg-meta muted tiny">
+                          {timeLabel(message.created_at)}
+                          {message.edited_at && !message.deleted_at ? ' · bearbeitet' : ''}
+                        </span>
                       </div>
-                      {!mine && message.sender_id && !message.deleted_at ? (
-                        <button
-                          type="button"
-                          className="chat-report"
-                          title="Nachricht melden"
-                          aria-label="Nachricht melden"
-                          onClick={() => setReportTarget(message)}
-                        >
-                          ⚑
-                        </button>
+
+                      {!message.deleted_at && editingId !== message.id ? (
+                        <div className="chat-msg-tools">
+                          {QUICK_EMOJI.map((emoji) => (
+                            <button
+                              key={emoji}
+                              type="button"
+                              className="chat-tool"
+                              aria-label={`Mit ${emoji} reagieren`}
+                              onClick={() => void toggleReaction(message.id, emoji)}
+                            >
+                              {emoji}
+                            </button>
+                          ))}
+                          <button
+                            type="button"
+                            className="chat-tool"
+                            aria-label="Antworten"
+                            onClick={() => {
+                              setReplyTo(message);
+                              setEditingId(null);
+                            }}
+                          >
+                            ↩
+                          </button>
+                          {editable ? (
+                            <button type="button" className="chat-tool" aria-label="Bearbeiten" onClick={() => startEdit(message)}>
+                              ✎
+                            </button>
+                          ) : null}
+                          {editable ? (
+                            <button type="button" className="chat-tool" aria-label="Löschen" onClick={() => void removeMessage(message)}>
+                              🗑
+                            </button>
+                          ) : null}
+                          {canModerate ? (
+                            <button type="button" className="chat-tool" aria-label="Anpinnen" onClick={() => void pinMessage(message)}>
+                              📌
+                            </button>
+                          ) : null}
+                          {!mine ? (
+                            <button
+                              type="button"
+                              className="chat-tool"
+                              title="Nachricht melden"
+                              aria-label="Nachricht melden"
+                              onClick={() => setReportTarget(message)}
+                            >
+                              ⚑
+                            </button>
+                          ) : null}
+                        </div>
                       ) : null}
                     </article>
                   );
@@ -659,12 +1135,23 @@ function Workspace({ client, session }: { client: SupabaseClient; session: Sessi
 
               {typing ? <p className="chat-typing muted tiny">{typing} tippt…</p> : null}
 
+              {replyTo ? (
+                <div className="chat-reply-bar">
+                  <span className="chat-reply-text">
+                    Antwort an <b>{replyTo.sender_id === userId ? 'dich' : displayName(membersById.get(replyTo.sender_id ?? '') ?? { username: 'Unbekannt', display_name: null })}</b>: {replyTo.body?.slice(0, 70)}
+                  </span>
+                  <button type="button" className="chat-link" onClick={() => setReplyTo(null)}>
+                    ✕
+                  </button>
+                </div>
+              ) : null}
+
               <div className="chat-composer">
                 <textarea
                   value={draft}
                   rows={1}
                   maxLength={4000}
-                  placeholder={`Nachricht an ${active.kind === 'dm' ? active.title : active.title}…`}
+                  placeholder={`Nachricht an ${active.title}…`}
                   aria-label="Nachricht schreiben"
                   onChange={(event) => {
                     setDraft(event.target.value);
@@ -700,13 +1187,34 @@ function Workspace({ client, session }: { client: SupabaseClient; session: Sessi
           onClose={() => setDialog(null)}
           onCreated={(id) => {
             setDialog(null);
-            void loadConversations().then(() => setActiveId(id));
+            void loadConversations().then(() => {
+              setActiveId(id);
+              setMobileView('thread');
+            });
           }}
         />
       ) : null}
 
       {dialog === 'profile' && profile ? (
         <ProfileDialog client={client} profile={profile} onClose={() => setDialog(null)} onSaved={setProfile} />
+      ) : null}
+
+      {inviteOpen && active ? (
+        <InviteDialog
+          client={client}
+          conversationId={active.id}
+          title={active.title}
+          onClose={() => setInviteOpen(false)}
+        />
+      ) : null}
+
+      {pollOpen && active ? (
+        <PollDialog
+          client={client}
+          conversationId={active.id}
+          onClose={() => setPollOpen(false)}
+          onCreated={() => void loadPolls(active.id)}
+        />
       ) : null}
 
       {reportTarget && activeId ? (

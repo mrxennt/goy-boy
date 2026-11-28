@@ -95,14 +95,13 @@ export default function Battleship({ session, game }: GameProps) {
   const grid = (player: 1 | 2, revealShips: boolean) => {
     const board = own(player);
     const ownShots = incoming(player);
-    const enemyShots = outgoing(player === 1 ? 2 : 1) === undefined ? [] : shots[player - 1];
     return (
       <div className="ng-bs-grid">
         {Array.from({ length: SIZE * SIZE }, (_, index) => {
           const ship = board.ships.some((entry) => entry.includes(index));
           const hit = ownShots.includes(index);
-          const missed = enemyShots.includes(index);
-          const clickable = phase === 'fight' && player !== turn && !enemyShots.includes(index);
+          const missed = ownShots.includes(index) && !ship;
+          const clickable = phase === 'fight' && player !== turn && !ownShots.includes(index);
           return (
             <button
               key={index}

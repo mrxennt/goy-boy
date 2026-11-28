@@ -15,6 +15,7 @@ const NAV_ITEMS = [
   { to: '/recent', label: 'Zuletzt gespielt' },
   { to: '/chat', label: 'Chat' },
   { to: '/season', label: 'Saison' },
+  { to: '/leaderboard', label: 'Rangliste' },
 ];
 
 export function Layout({ children }: { children: ReactNode }) {

@@ -3,6 +3,7 @@ import { GAME_MAP, GAMES, type Category } from '../data/games';
 import { dateKey, shiftDay } from './daily';
 import { pushToast } from './toast';
 import { configureSound, sfx } from './sound';
+import { pushBest, pushDailyScore } from './leaderboard';
 
 const STORAGE_KEY = 'goyboy.profile.v1';
 const HISTORY_LIMIT = 60;
@@ -503,6 +504,7 @@ export function recordScore(id: string, score: number): { isRecord: boolean; pre
     };
   });
   if (isRecord && score > 0) {
+    pushBest(id, score);
     pushToast({ kind: 'record', title: 'Neuer Rekord!', body: `${GAME_MAP[id].name}: ${score} Punkte`, icon: '🏆' });
     sfx.play('win');
   }
@@ -570,6 +572,7 @@ export function submitDaily(gameId: string, date: string, score: number) {
       results: { ...s.daily.results, [key]: Math.max(0, Math.round(score)) },
     },
   }));
+  pushDailyScore(gameId, date, score);
 }
 
 /** Streak shown in the UI: a missed day resets it to zero. */

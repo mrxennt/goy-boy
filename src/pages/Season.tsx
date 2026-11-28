@@ -1,6 +1,7 @@
 import { Link } from '../lib/router';
 import { dailyGameFor, dateKey, prettyDate, shiftDay } from '../lib/daily';
 import { currentStreak, levelOf, levelProgress, useAppState } from '../lib/store';
+import { seasonPoints, seasonStart } from '../lib/leaderboard';
 
 const DAY_LABEL: Record<number, string> = {
   0: 'So',
@@ -19,12 +20,15 @@ export function Season() {
   const progress = levelProgress(state.xp);
   const week = Array.from({ length: 7 }, (_, offset) => shiftDay(today, offset - 6));
 
-  const playedDays = week.filter((day) => {
+  const weekPlayed = week.filter((day) => {
     const game = dailyGameFor(day);
     return state.daily.results[`${day}|${game.id}`] !== undefined;
   }).length;
 
-  const points = playedDays * 50 + streak * 25;
+  const start = seasonStart(today);
+  const seasonEntries = Object.entries(state.daily.results).filter(([key]) => key.slice(0, 10) >= start);
+  const playedDays = new Set(seasonEntries.map(([key]) => key.slice(0, 10))).size;
+  const points = seasonPoints(playedDays, seasonEntries.reduce((sum, [, score]) => sum + score, 0));
   const todayGame = dailyGameFor(today);
   const todayScore = state.daily.results[`${today}|${todayGame.id}`];
 
@@ -34,8 +38,8 @@ export function Season() {
         <span className="eyebrow">Saison</span>
         <h1>Deine Woche</h1>
         <p className="muted small">
-          Die Klassen-Saison ist lokal: Punkte zählen auf diesem Gerät. Jede Tages-Challenge bringt 50 Saisonpunkte,
-          jeder Tag in Folge 25 extra.
+          Jede gespielte Tages-Challenge bringt 50 Saisonpunkte plus dein Ergebnis – gewertet werden die letzten 30
+          Tage. Mit Chat-Konto zählst du auch in der <Link to="/leaderboard">Klassen-Rangliste</Link>.
         </p>
       </header>
 
@@ -50,7 +54,7 @@ export function Season() {
         </div>
         <div className="season-metric">
           <span>Diese Woche</span>
-          <b>{playedDays}/7</b>
+          <b>{weekPlayed}/7</b>
         </div>
         <div className="season-metric">
           <span>Level</span>

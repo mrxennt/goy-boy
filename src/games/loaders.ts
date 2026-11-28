@@ -41,6 +41,16 @@ export const gameLoaders: Record<string, () => Promise<{ default: ComponentType<
   'killer-sudoku': () => import('./killer-sudoku'),
   bubble: () => import('./bubble'),
   'split-race': () => import('./split-race'),
+  'draw-guess': () => import('./draw-guess'),
+  battleship: () => import('./battleship'),
+  'stadt-land-fluss': () => import('./stadt-land-fluss'),
+  'mau-mau': () => import('./mau-mau'),
+  'blitz-quiz': () => import('./blitz-quiz'),
+  'penalty-duel': () => import('./penalty-duel'),
+  tron: () => import('./tron'),
+  'class-bingo': () => import('./class-bingo'),
+  'letter-hunt': () => import('./letter-hunt'),
+  'escape-chain': () => import('./escape-chain'),
 };
 
 export function hasGameModule(id: string): boolean {

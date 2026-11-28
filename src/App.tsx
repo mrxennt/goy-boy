@@ -9,6 +9,7 @@ import { Profile } from './pages/Profile';
 import { Achievements } from './pages/Achievements';
 import { ChatPage } from './chat/ChatPage';
 import { AdminPage } from './chat/AdminPage';
+import { Season } from './pages/Season';
 
 export function App() {
   const route = useRoute();
@@ -23,6 +24,7 @@ export function App() {
   else if (route.path === '/achievements') page = <Achievements />;
   else if (route.path === '/chat') page = <ChatPage />;
   else if (route.path === '/admin') page = <AdminPage />;
+  else if (route.path === '/season') page = <Season />;
   else if (route.path.startsWith('/game/')) page = <Player id={decodeURIComponent(route.path.slice(6))} />;
   else
     page = (

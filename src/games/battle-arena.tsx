@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
 import { GameStage } from '../components/GameStage';
+import { ModeBar, OnlinePanel } from '../components/OnlinePanel';
 import { useCanvasSize, useKeys, useRafLoop } from '../lib/hooks';
+import { useOnlineRoom } from '../lib/online-room';
 import { sfx } from '../lib/sound';
 import type { GameProps } from './types';
 import { drawBackdrop, drawText, fillRound } from './lib/canvas';
@@ -75,6 +77,69 @@ export default function BattleArena({ session, game }: GameProps) {
   finishRef.current = session.finish;
   const resetTimer = useRef<number | null>(null);
 
+  const [mode, setMode] = useState<'local' | 'online'>('local');
+  const room = useOnlineRoom(receive, 'arena');
+  const online = mode === 'online';
+  const isHost = room.role === 'host';
+  const connected = online && room.status === 'connected';
+  /** the guest's movement, applied to player 2 on the host */
+  const remote = useRef({ dx: 0, dy: 0 });
+  const sendClock = useRef(0);
+  const guestOver = useRef(false);
+
+  function sendSnapshot() {
+    if (!online || !isHost) return;
+    const g = data.current;
+    room.send({
+      t: 's',
+      p1: g.p1,
+      p2: g.p2,
+      bullets: g.bullets,
+      rounds: g.rounds,
+      pickup: g.pickup,
+      roundOver: g.roundOver,
+      message: g.message,
+    });
+  }
+
+  function receive(raw: unknown) {
+    const d = raw as
+      | (Partial<Data> & { t?: string; dx?: number; dy?: number; label?: string; p1?: Tank; p2?: Tank })
+      | null;
+    if (!d || typeof d !== 'object') return;
+
+    if (d.t === 'in' && isHost) {
+      remote.current = { dx: d.dx ?? 0, dy: d.dy ?? 0 };
+      return;
+    }
+    if (d.t === 'fire' && isHost) {
+      shoot(2);
+      return;
+    }
+    if (d.t === 'hello' && isHost) {
+      reset();
+      sendSnapshot();
+      return;
+    }
+    if (d.t === 's' && !isHost) {
+      const g = data.current;
+      if (d.p1) g.p1 = d.p1;
+      if (d.p2) g.p2 = d.p2;
+      g.bullets = d.bullets ?? [];
+      if (d.rounds) g.rounds = d.rounds;
+      g.pickup = d.pickup ?? null;
+      g.roundOver = Boolean(d.roundOver);
+      g.message = d.message ?? g.message;
+      sync();
+      return;
+    }
+    if (d.t === 'over' && !isHost && d.label) {
+      if (guestOver.current) return;
+      guestOver.current = true;
+      finishRef.current(0, d.label);
+    }
+  }
+
   const sync = () => {
     setUi({
       p1: data.current.p1.hp,
@@ -88,6 +153,9 @@ export default function BattleArena({ session, game }: GameProps) {
   function reset() {
     if (resetTimer.current) window.clearTimeout(resetTimer.current);
     data.current = freshGame();
+    sendClock.current = 0;
+    guestOver.current = false;
+    remote.current = { dx: 0, dy: 0 };
     sync();
   }
 
@@ -95,6 +163,22 @@ export default function BattleArena({ session, game }: GameProps) {
     reset();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [session.run]);
+
+  // a fresh room starts with two full tanks
+  const wasConnected = useRef(false);
+  useEffect(() => {
+    const nowConnected = online && room.status === 'connected';
+    if (nowConnected && !wasConnected.current) {
+      if (isHost) {
+        reset();
+        sendSnapshot();
+      } else {
+        room.send({ t: 'hello' });
+      }
+    }
+    wasConnected.current = nowConnected;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [online, room.status, isHost]);
 
   function resolveWalls(tank: Tank) {
     tank.x = clamp(tank.x, 34, W - 34);
@@ -115,6 +199,11 @@ export default function BattleArena({ session, game }: GameProps) {
   }
 
   function shoot(player: 1 | 2) {
+    // the guest never simulates: it only asks the host to fire for it
+    if (online && !isHost) {
+      if (player === 2 && connected) room.send({ t: 'fire' });
+      return;
+    }
     const g = data.current;
     const tank = player === 1 ? g.p1 : g.p2;
     if (g.roundOver || g.over || tank.hp <= 0 || tank.cooldown > 0) return;
@@ -140,10 +229,12 @@ export default function BattleArena({ session, game }: GameProps) {
     sfx.win();
     if (g.rounds.p1 >= 2 || g.rounds.p2 >= 2) {
       g.over = true;
-      finishRef.current(
-        0,
-        g.rounds.p1 >= 2 ? `Spieler 1 gewinnt ${g.rounds.p1}:${g.rounds.p2}` : `Spieler 2 gewinnt ${g.rounds.p2}:${g.rounds.p1}`,
-      );
+      const label =
+        g.rounds.p1 >= 2
+          ? `Spieler 1 gewinnt ${g.rounds.p1}:${g.rounds.p2}`
+          : `Spieler 2 gewinnt ${g.rounds.p2}:${g.rounds.p1}`;
+      if (online && isHost) room.send({ t: 'over', label });
+      finishRef.current(0, label);
       return;
     }
     resetTimer.current = window.setTimeout(() => {
@@ -196,10 +287,15 @@ export default function BattleArena({ session, game }: GameProps) {
 
       dx = 0;
       dy = 0;
-      if (held.has('arrowleft')) dx -= 1;
-      if (held.has('arrowright')) dx += 1;
-      if (held.has('arrowup')) dy -= 1;
-      if (held.has('arrowdown')) dy += 1;
+      if (online) {
+        dx = remote.current.dx;
+        dy = remote.current.dy;
+      } else {
+        if (held.has('arrowleft')) dx -= 1;
+        if (held.has('arrowright')) dx += 1;
+        if (held.has('arrowup')) dy -= 1;
+        if (held.has('arrowdown')) dy += 1;
+      }
       if (dx || dy) {
         const length = Math.hypot(dx, dy);
         g.p2.x += (dx / length) * TANK_SPEED * dt;
@@ -336,26 +432,54 @@ export default function BattleArena({ session, game }: GameProps) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [session.run]);
 
+  const forwardInput = () => {
+    if (!online || isHost) return;
+    const held = keys.current;
+    const dx = (held.has('arrowright') ? 1 : 0) - (held.has('arrowleft') ? 1 : 0);
+    const dy = (held.has('arrowdown') ? 1 : 0) - (held.has('arrowup') ? 1 : 0);
+    room.send({ t: 'in', dx, dy });
+  };
+
   useKeys({
     active: session.status === 'playing',
     prevent: ['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'],
     down: (key) => {
-      const normalised = key.length === 1 ? key.toLowerCase() : key.toLowerCase();
+      const normalised = key.toLowerCase();
       keys.current.add(normalised);
+      if (online && !isHost) {
+        forwardInput();
+        return;
+      }
       if (normalised === 'f') shoot(1);
       if (normalised === '.' || normalised === ',') shoot(2);
     },
-    up: (key) => keys.current.delete(key.length === 1 ? key.toLowerCase() : key.toLowerCase()),
+    up: (key) => {
+      keys.current.delete(key.toLowerCase());
+      forwardInput();
+    },
   });
 
   useRafLoop((dt) => {
-    update(dt);
+    // the guest renders the host's arena and never runs the simulation
+    if (online && !isHost) {
+      draw();
+      return;
+    }
+    if (!online || connected) update(dt);
     draw();
+    if (online && isHost && connected) {
+      sendClock.current += dt;
+      if (sendClock.current >= 50) {
+        sendClock.current = 0;
+        sendSnapshot();
+      }
+    }
   }, session.status === 'playing');
 
   const control = (key: string, down: boolean) => {
     if (down) keys.current.add(key);
     else keys.current.delete(key);
+    forwardInput();
   };
 
   return (
@@ -409,7 +533,34 @@ export default function BattleArena({ session, game }: GameProps) {
             </button>
           </div>
         </div>
-        <p className="game-hint">{ui.message || 'Spieler 1: WASD + F · Spieler 2: Pfeiltasten + Punkt'}</p>
+        <ModeBar
+          online={online}
+          onLocal={() => {
+            room.leave();
+            setMode('local');
+            reset();
+          }}
+          onOnline={() => {
+            setMode('online');
+            reset();
+          }}
+        />
+        {online ? (
+          <OnlinePanel
+            room={room}
+            connected={
+              <>
+                Verbunden · du steuerst <b>{isHost ? 'P1 (WASD + F)' : 'P2 (Pfeile + Punkt)'}</b> · Raum <b>{room.code}</b>
+              </>
+            }
+          />
+        ) : null}
+        <p className="game-hint">
+          {ui.message ||
+            (online
+              ? 'Du steuerst nur deinen Panzer · zwei Runden gewinnen das Match.'
+              : 'Spieler 1: WASD + F · Spieler 2: Pfeiltasten + Punkt')}
+        </p>
       </div>
     </GameStage>
   );

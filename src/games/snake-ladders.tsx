@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
 import { GameStage } from '../components/GameStage';
+import { ModeBar, OnlinePanel } from '../components/OnlinePanel';
 import { useDifficulty } from '../lib/hooks';
+import { useOnlineRoom } from '../lib/online-room';
 import { sfx } from '../lib/sound';
 import type { GameProps } from './types';
 
@@ -23,10 +25,29 @@ function boardPlace(number: number) {
   return { row: 9 - rank, col: rank % 2 === 0 ? 9 - within : within };
 }
 
+type Snapshot = {
+  positions: number[];
+  turn: number;
+  roll: number | null;
+  busy: boolean;
+  winner: number | null;
+  message: string;
+};
+
 export default function SnakeLadders({ session, game }: GameProps) {
+  const [mode, setMode] = useState<'local' | 'online'>('local');
+  const room = useOnlineRoom(receive, 'ladders');
+  const online = mode === 'online';
+  const isHost = room.role === 'host';
+  const connected = online && room.status === 'connected';
+
   const [stored, setPlayers] = useDifficulty('snake-ladders', '2');
-  const playerCount = stored === '3' || stored === '4' ? Number(stored) : 2;
-  const [positions, setPositions] = useState<number[]>(() => Array(4).fill(1).map((value, index) => (index < playerCount ? value : 0)));
+  const storedCount = stored === '3' || stored === '4' ? Number(stored) : 2;
+  /** online is always one against one: host is red, guest is blue */
+  const playerCount = online ? 2 : storedCount;
+  const [positions, setPositions] = useState<number[]>(() =>
+    Array(4).fill(1).map((value, index) => (index < storedCount ? value : 0)),
+  );
   const [turn, setTurn] = useState(0);
   const [roll, setRoll] = useState<number | null>(null);
   const [busy, setBusy] = useState(false);
@@ -36,13 +57,28 @@ export default function SnakeLadders({ session, game }: GameProps) {
   const finishRef = useRef(session.finish);
   finishRef.current = session.finish;
 
-  useEffect(() => {
+  const later = (fn: () => void, ms: number) => {
+    const id = window.setTimeout(fn, ms);
+    timers.current.push(id);
+  };
+
+  const clearTimers = () => {
+    timers.current.forEach((id) => window.clearTimeout(id));
+    timers.current = [];
+  };
+
+  function resetBoard() {
+    clearTimers();
     setPositions(Array(4).fill(1).map((value, index) => (index < playerCount ? value : 0)));
     setTurn(0);
     setRoll(null);
     setWinner(null);
     setBusy(false);
     setMessage(`${PLAYER_NAMES[0]} würfelt. Wer zuerst 100 erreicht, gewinnt.`);
+  }
+
+  useEffect(() => {
+    resetBoard();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [session.run, playerCount]);
 
@@ -51,13 +87,47 @@ export default function SnakeLadders({ session, game }: GameProps) {
     return () => list.forEach((id) => window.clearTimeout(id));
   }, []);
 
-  const later = (fn: () => void, ms: number) => {
-    const id = window.setTimeout(fn, ms);
-    timers.current.push(id);
-  };
+  function receive(raw: unknown) {
+    const data = raw as (Snapshot & { t?: string; label?: string; roll?: number | null }) | null;
+    if (!data || typeof data !== 'object') return;
+
+    if (data.t === 'roll' && isHost) {
+      // the guest only ever rolls when it is its own turn
+      if (turn === 1 && !busy) doRoll();
+      return;
+    }
+    if (data.t === 's' && !isHost) {
+      setPositions(data.positions);
+      setTurn(data.turn);
+      setRoll(data.roll ?? null);
+      setBusy(Boolean(data.busy));
+      setWinner(data.winner ?? null);
+      setMessage(data.message);
+      return;
+    }
+    if (data.t === 'over' && !isHost && data.label) {
+      session.finish(400, data.label);
+    }
+  }
+
+  // the host owns the dice and the board, the guest only asks to roll
+  useEffect(() => {
+    if (!online || !isHost || room.status !== 'connected') return;
+    room.send({ t: 's', positions, turn, roll, busy, winner, message });
+  }, [online, isHost, room.status, positions, turn, roll, busy, winner, message]);
+
+  const wasConnected = useRef(false);
+  useEffect(() => {
+    const nowConnected = online && room.status === 'connected';
+    if (nowConnected && !wasConnected.current && isHost) resetBoard();
+    wasConnected.current = nowConnected;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [online, room.status, isHost]);
 
   function doRoll() {
     if (busy || winner !== null || session.status !== 'playing') return;
+    // only the host owns the dice; who may roll is decided in rollRequest
+    if (online && (!connected || !isHost)) return;
     setBusy(true);
     const value = 1 + Math.floor(Math.random() * 6);
     setRoll(value);
@@ -94,7 +164,9 @@ export default function SnakeLadders({ session, game }: GameProps) {
         setWinner(turn);
         sfx.win();
         session.setScore(100);
-        later(() => finishRef.current(400, `${PLAYER_NAMES[turn]} gewinnt`), 700);
+        const label = `${PLAYER_NAMES[turn]} gewinnt`;
+        if (online && isHost) room.send({ t: 'over', label });
+        later(() => finishRef.current(400, label), 700);
         setBusy(false);
         return;
       }
@@ -102,6 +174,21 @@ export default function SnakeLadders({ session, game }: GameProps) {
       if (value !== 6) setTurn((turn + 1) % playerCount);
     }, 320);
   }
+
+  const rollRequest = () => {
+    if (online) {
+      if (!connected) return;
+      if (isHost) {
+        if (turn === 0) doRoll();
+      } else if (turn === 1) {
+        room.send({ t: 'roll' });
+      }
+      return;
+    }
+    doRoll();
+  };
+
+  const myTurnOnline = turn === 0 ? isHost : !isHost;
 
   return (
     <GameStage
@@ -111,25 +198,31 @@ export default function SnakeLadders({ session, game }: GameProps) {
         <>
           {Array.from({ length: playerCount }, (_, index) => (
             <span key={index} className="gstatus" style={{ color: PLAYER_COLORS[index] }}>
-              {PLAYER_NAMES[index]} <b>{positions[index]}</b>
+              {online && index === 0 ? (isHost ? 'Du (Rot)' : 'Gegner (Rot)') : null}
+              {online && index === 1 ? (isHost ? 'Gegner (Blau)' : 'Du (Blau)') : null}
+              {online ? ' ' : `${PLAYER_NAMES[index]} `}
+              <b>{positions[index]}</b>
             </span>
           ))}
+          {online ? <span className="gstatus">{connected ? '🌐 verbunden' : '🌐 nicht verbunden'}</span> : null}
         </>
       }
     >
       <div className="game-wrap">
-        <div className="game-toolbar">
-          {[2, 3, 4].map((count) => (
-            <button
-              key={count}
-              type="button"
-              className={`gbtn ${playerCount === count ? 'is-active' : ''}`}
-              onClick={() => setPlayers(String(count))}
-            >
-              {count} Spieler
-            </button>
-          ))}
-        </div>
+        {!online ? (
+          <div className="game-toolbar">
+            {[2, 3, 4].map((count) => (
+              <button
+                key={count}
+                type="button"
+                className={`gbtn ${playerCount === count ? 'is-active' : ''}`}
+                onClick={() => setPlayers(String(count))}
+              >
+                {count} Spieler
+              </button>
+            ))}
+          </div>
+        ) : null}
         <div className="ladders-board">
           {Array.from({ length: 100 }, (_, index) => index + 1).map((number) => {
             const { row, col } = boardPlace(number);
@@ -163,10 +256,37 @@ export default function SnakeLadders({ session, game }: GameProps) {
           <span className="ladders-die" aria-hidden>
             {roll ?? '–'}
           </span>
-          <button type="button" className="btn btn-primary" onClick={doRoll} disabled={busy || winner !== null}>
+          <button
+            type="button"
+            className="btn btn-primary"
+            onClick={rollRequest}
+            disabled={busy || winner !== null || (online && (!connected || !myTurnOnline))}
+          >
             🎲 Würfeln
           </button>
         </div>
+        <ModeBar
+          online={online}
+          onLocal={() => {
+            room.leave();
+            setMode('local');
+            resetBoard();
+          }}
+          onOnline={() => {
+            setMode('online');
+            resetBoard();
+          }}
+        />
+        {online ? (
+          <OnlinePanel
+            room={room}
+            connected={
+              <>
+                Verbunden · du bist <b>{isHost ? 'Rot' : 'Blau'}</b> · Raum <b>{room.code}</b>
+              </>
+            }
+          />
+        ) : null}
         <p className="game-hint">{message}</p>
       </div>
     </GameStage>

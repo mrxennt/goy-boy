@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
 import { GameStage } from '../components/GameStage';
+import { OnlinePanel } from '../components/OnlinePanel';
 import { useCanvasSize, useDifficulty, useKeys, useRafLoop } from '../lib/hooks';
+import { useOnlineRoom } from '../lib/online-room';
 import { sfx } from '../lib/sound';
 import type { GameProps } from './types';
 import { drawBackdrop, drawText, fillRound, glowCircle } from './lib/canvas';
@@ -11,8 +13,12 @@ const H = 540;
 const GOAL_W = 150;
 const PADDLE_W = 138;
 const PUCK_R = 17;
+/** how often the host mirrors the rink to the guest (ms) */
+const SEND_EVERY = 50;
+/** a single guest message may move its mallet this far, so lag never teleports it */
+const MAX_STEP = 140;
 
-type Mode = '2p' | 'ai';
+type Mode = '2p' | 'ai' | 'online';
 
 type AiLevel = 'easy' | 'normal' | 'hard';
 
@@ -43,11 +49,17 @@ function clampPaddle(paddle: Paddle, side: 'left' | 'right') {
 export default function AirHockey({ session, game }: GameProps) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   useCanvasSize(canvasRef, W, H);
-  // one stored value per game (only real game ids persist): "2p" or "ai-easy"/"ai-normal"/"ai-hard"
+  // one stored value per game: "2p", "online" or "ai-easy"/"ai-normal"/"ai-hard"
   const [storedMode, setStoredMode] = useDifficulty('air-hockey', '2p');
-  const mode: Mode = storedMode === '2p' ? '2p' : 'ai';
+  const mode: Mode = storedMode === '2p' ? '2p' : storedMode === 'online' ? 'online' : 'ai';
   const aiLevel: AiLevel = storedMode.endsWith('-easy') ? 'easy' : storedMode.endsWith('-hard') ? 'hard' : 'normal';
-  const setMode = (next: Mode) => setStoredMode(next === '2p' ? '2p' : `ai-${aiLevel}`);
+  const setMode = (next: Mode) => setStoredMode(next === '2p' ? '2p' : next === 'online' ? 'online' : `ai-${aiLevel}`);
+
+  const room = useOnlineRoom(receive, 'hockey');
+  const online = mode === 'online';
+  const isHost = room.role === 'host';
+  const connected = online && room.status === 'connected';
+
   const [score, setScore] = useState({ p1: 0, p2: 0 });
   const [message, setMessage] = useState('Schläger ziehen und die Scheibe anspielen – ein schneller Schläger schießt härter.');
 
@@ -61,8 +73,75 @@ export default function AirHockey({ session, game }: GameProps) {
   const aiPlan = useRef({ tx: W - 120, ty: H / 2, next: 0 });
   const finishRef = useRef(session.finish);
   finishRef.current = session.finish;
+  const sendClock = useRef(0);
+  const guestOver = useRef(false);
 
   const isAi = mode === 'ai';
+
+  function sendSnapshot() {
+    if (!online || !isHost) return;
+    room.send({
+      t: 's',
+      l: { x: left.current.x, y: left.current.y },
+      r: { x: right.current.x, y: right.current.y },
+      b: { x: puck.current.x, y: puck.current.y },
+      p1: scores.current.p1,
+      p2: scores.current.p2,
+      msg: message,
+      winner: winner.current,
+    });
+  }
+
+  function receive(raw: unknown) {
+    const data = raw as
+      | {
+          t?: string;
+          x?: number;
+          y?: number;
+          l?: { x: number; y: number };
+          r?: { x: number; y: number };
+          b?: { x: number; y: number };
+          p1?: number;
+          p2?: number;
+          msg?: string;
+          winner?: string | null;
+          label?: string;
+        }
+      | null;
+    if (!data || typeof data !== 'object') return;
+
+    if (data.t === 'p' && isHost) {
+      const r = right.current;
+      if (typeof data.x === 'number') r.x = Math.max(r.x - MAX_STEP, Math.min(r.x + MAX_STEP, data.x));
+      if (typeof data.y === 'number') r.y = Math.max(r.y - MAX_STEP, Math.min(r.y + MAX_STEP, data.y));
+      clampPaddle(r, 'right');
+      return;
+    }
+    if (data.t === 'hello' && isHost) {
+      resetAll();
+      sendSnapshot();
+      return;
+    }
+    if (data.t === 's' && !isHost) {
+      if (data.l) left.current = { ...left.current, x: data.l.x, y: data.l.y };
+      if (data.r) right.current = { ...right.current, x: data.r.x, y: data.r.y };
+      if (data.b) puck.current = { ...puck.current, x: data.b.x, y: data.b.y };
+      const next = { p1: data.p1 ?? 0, p2: data.p2 ?? 0 };
+      scores.current = next;
+      setScore((prev) => (prev.p1 === next.p1 && prev.p2 === next.p2 ? prev : next));
+      if (data.msg) setMessage(data.msg);
+      winner.current = data.winner ?? null;
+      if (data.winner && !guestOver.current) {
+        guestOver.current = true;
+        const label = `${data.winner} gewinnt ${next.p1}:${next.p2}`;
+        window.setTimeout(() => finishRef.current(Math.max(next.p1, next.p2) * 100 + 400, label), 700);
+      }
+      return;
+    }
+    if (data.t === 'over' && !isHost && data.label) {
+      finishRef.current(0, data.label);
+    }
+  }
 
   function resetRound(direction: 1 | -1, label: string) {
     puck.current = {
@@ -80,6 +159,8 @@ export default function AirHockey({ session, game }: GameProps) {
     setScore({ p1: 0, p2: 0 });
     winner.current = null;
     elapsed.current = 0;
+    guestOver.current = false;
+    sendClock.current = 0;
     left.current = { x: 92, y: H / 2, px: 92, py: H / 2, moving: false };
     right.current = { x: W - 92, y: H / 2, px: W - 92, py: H / 2, moving: false };
     aiPlan.current = { tx: W - 120, ty: H / 2, next: 0 };
@@ -91,6 +172,22 @@ export default function AirHockey({ session, game }: GameProps) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [session.run]);
 
+  // a fresh room starts with a clean rink, the guest asks for the host's board
+  const wasConnected = useRef(false);
+  useEffect(() => {
+    const nowConnected = online && room.status === 'connected';
+    if (nowConnected && !wasConnected.current) {
+      if (isHost) {
+        resetAll();
+        sendSnapshot();
+      } else {
+        room.send({ t: 'hello' });
+      }
+    }
+    wasConnected.current = nowConnected;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [online, room.status, isHost]);
+
   function goal(scorer: 1 | 2) {
     const next = { ...scores.current };
     if (scorer === 1) next.p1 += 1;
@@ -101,9 +198,12 @@ export default function AirHockey({ session, game }: GameProps) {
     if (next.p1 >= 7 || next.p2 >= 7) {
       winner.current = next.p1 >= 7 ? 'Spieler 1' : next.p2 >= 7 ? (isAi ? 'Die KI' : 'Spieler 2') : null;
       sfx.win();
+      const label = `${winner.current} gewinnt ${next.p1}:${next.p2}`;
       setMessage(`${winner.current} gewinnt das Spiel ${next.p1}:${next.p2}!`);
+      sendSnapshot();
+      if (online && isHost) room.send({ t: 'over', label });
       window.setTimeout(() => {
-        finishRef.current(Math.max(next.p1, next.p2) * 100 + 400, `${winner.current} gewinnt ${next.p1}:${next.p2}`);
+        finishRef.current(Math.max(next.p1, next.p2) * 100 + 400, label);
       }, 700);
       return;
     }
@@ -280,12 +380,24 @@ export default function AirHockey({ session, game }: GameProps) {
   }
 
   useRafLoop((dt) => {
+    // the guest only shows the host's rink
+    if (online && !isHost) {
+      draw();
+      return;
+    }
     if (winner.current) {
       draw();
       return;
     }
-    step(dt);
+    if (!online || connected) step(dt);
     draw();
+    if (online && isHost) {
+      sendClock.current += dt;
+      if (sendClock.current >= SEND_EVERY) {
+        sendClock.current = 0;
+        sendSnapshot();
+      }
+    }
   }, session.status === 'playing');
 
   useEffect(() => {
@@ -300,8 +412,14 @@ export default function AirHockey({ session, game }: GameProps) {
     down: (key) => {
       if (key === 'w' || key === 'W') left.current.y -= 46;
       if (key === 's' || key === 'S') left.current.y += 46;
-      if (key === 'ArrowUp') right.current.y -= 46;
-      if (key === 'ArrowDown') right.current.y += 46;
+      if (key === 'ArrowUp' || key === 'ArrowDown') {
+        const stepY = key === 'ArrowUp' ? -46 : 46;
+        if (online) {
+          if (!isHost && connected) room.send({ t: 'p', y: right.current.y + stepY });
+          return;
+        }
+        right.current.y += stepY;
+      }
     },
   });
 
@@ -320,6 +438,11 @@ export default function AirHockey({ session, game }: GameProps) {
         <>
           <span className="gstatus">S1 <b>{score.p1}</b></span>
           <span className="gstatus">{isAi ? 'KI' : 'S2'} <b>{score.p2}</b></span>
+          {online ? (
+            <span className="gstatus">
+              {connected ? `🌐 du spielst ${isHost ? 'links' : 'rechts'}` : '🌐 nicht verbunden'}
+            </span>
+          ) : null}
         </>
       }
     >
@@ -329,6 +452,7 @@ export default function AirHockey({ session, game }: GameProps) {
             type="button"
             className={`gbtn ${mode === '2p' ? 'is-active' : ''}`}
             onClick={() => {
+              room.leave();
               setMode('2p');
               resetAll();
             }}
@@ -339,11 +463,22 @@ export default function AirHockey({ session, game }: GameProps) {
             type="button"
             className={`gbtn ${mode === 'ai' ? 'is-active' : ''}`}
             onClick={() => {
+              room.leave();
               setMode('ai');
               resetAll();
             }}
           >
             🤖 Gegen KI
+          </button>
+          <button
+            type="button"
+            className={`gbtn ${mode === 'online' ? 'is-active' : ''}`}
+            onClick={() => {
+              setMode('online');
+              resetAll();
+            }}
+          >
+            🌐 Online
           </button>
           {isAi
             ? (Object.keys(AI_LEVELS) as AiLevel[]).map((id) => (
@@ -368,8 +503,13 @@ export default function AirHockey({ session, game }: GameProps) {
           onPointerDown={(event) => {
             if (session.status !== 'playing' || winner.current || grab.current) return;
             const point = toLogical(event.clientX, event.clientY);
+            if (online && !isHost) {
+              // the guest owns the right mallet and only ever sends its position
+              if (connected) room.send({ t: 'p', x: point.x, y: point.y });
+              return;
+            }
             const side: 'left' | 'right' = point.x < W / 2 ? 'left' : 'right';
-            if (side === 'right' && isAi) return;
+            if (side === 'right' && (isAi || online)) return;
             const paddle = side === 'left' ? left.current : right.current;
             // grab where the player touched: no jump of the paddle, and never of the puck
             const near = Math.hypot(point.x - paddle.x, point.y - paddle.y) < 110;
@@ -388,9 +528,13 @@ export default function AirHockey({ session, game }: GameProps) {
             (event.target as HTMLElement).setPointerCapture?.(event.pointerId);
           }}
           onPointerMove={(event) => {
+            const point = toLogical(event.clientX, event.clientY);
+            if (online && !isHost) {
+              if (connected) room.send({ t: 'p', x: point.x, y: point.y });
+              return;
+            }
             const current = grab.current;
             if (!current) return;
-            const point = toLogical(event.clientX, event.clientY);
             const paddle = current.side === 'left' ? left.current : right.current;
             paddle.x = point.x + current.dx;
             paddle.y = point.y + current.dy;
@@ -403,6 +547,16 @@ export default function AirHockey({ session, game }: GameProps) {
             grab.current = null;
           }}
         />
+        {online ? (
+          <OnlinePanel
+            room={room}
+            connected={
+              <>
+                Verbunden · du spielst <b>{isHost ? 'links' : 'rechts'}</b> · Raum <b>{room.code}</b>
+              </>
+            }
+          />
+        ) : null}
         <p className="game-hint">{message}</p>
       </div>
     </GameStage>

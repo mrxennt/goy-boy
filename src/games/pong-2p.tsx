@@ -1,7 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
 import { GameStage } from '../components/GameStage';
+import { ModeBar, OnlinePanel } from '../components/OnlinePanel';
 import { TouchPad } from '../components/TouchPad';
 import { useCanvasSize, useKeys, useRafLoop } from '../lib/hooks';
+import { useOnlineRoom } from '../lib/online-room';
 import { sfx } from '../lib/sound';
 import type { GameProps } from './types';
 import { drawBackdrop, drawText, fillRound, glowCircle } from './lib/canvas';
@@ -11,10 +13,18 @@ const H = 520;
 const PADDLE_W = 13;
 const PADDLE_H = 86;
 const WIN_SCORE = 7;
+/** the host mirrors its board to the guest roughly this often (ms) */
+const SEND_EVERY = 60;
 
 export default function Pong2P({ session, game }: GameProps) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   useCanvasSize(canvasRef, W, H);
+
+  const [mode, setMode] = useState<'local' | 'online'>('local');
+  const room = useOnlineRoom(receive, 'pong');
+  const online = mode === 'online';
+  const isHost = room.role === 'host';
+  const connected = online && room.status === 'connected';
 
   const left = useRef({ y: H / 2 });
   const right = useRef({ y: H / 2 });
@@ -24,19 +34,90 @@ export default function Pong2P({ session, game }: GameProps) {
   const scores = useRef({ left: 0, right: 0 });
   const [display, setDisplay] = useState({ left: 0, right: 0 });
   const dead = useRef(false);
+  const serveDirection = useRef(1);
+  /** the guest's paddle, mirrored on the host */
+  const remote = useRef({ up: false, down: false });
+  const sendClock = useRef(0);
+  const guestOver = useRef(false);
+
+  function sendSnapshot() {
+    if (!online || !isHost) return;
+    room.send({
+      t: 's',
+      l: left.current.y,
+      r: right.current.y,
+      bx: ball.current.x,
+      by: ball.current.y,
+      serve: Math.max(0, serve.current),
+      sl: scores.current.left,
+      sr: scores.current.right,
+      over: dead.current,
+    });
+  }
+
+  function sendInput() {
+    if (!online || isHost || room.status !== 'connected') return;
+    const held = keys.current;
+    room.send({ t: 'in', u: held.has('ArrowUp'), d: held.has('ArrowDown') });
+  }
+
+  function receive(raw: unknown) {
+    const data = raw as
+      | {
+          t?: string;
+          u?: boolean;
+          d?: boolean;
+          l?: number;
+          r?: number;
+          bx?: number;
+          by?: number;
+          serve?: number;
+          sl?: number;
+          sr?: number;
+          over?: boolean;
+        }
+      | null;
+    if (!data || typeof data !== 'object') return;
+
+    if (data.t === 'in' && isHost) {
+      remote.current = { up: Boolean(data.u), down: Boolean(data.d) };
+      return;
+    }
+    if (data.t === 'hello' && isHost) {
+      reset();
+      sendSnapshot();
+      return;
+    }
+    if (data.t === 's' && !isHost) {
+      left.current.y = data.l ?? left.current.y;
+      right.current.y = data.r ?? right.current.y;
+      ball.current.x = data.bx ?? ball.current.x;
+      ball.current.y = data.by ?? ball.current.y;
+      serve.current = data.serve ?? 0;
+      scores.current = { left: data.sl ?? 0, right: data.sr ?? 0 };
+      setDisplay((prev) =>
+        prev.left === scores.current.left && prev.right === scores.current.right ? prev : { ...scores.current },
+      );
+      if (data.over) {
+        if (!guestOver.current) {
+          guestOver.current = true;
+          const label =
+            scores.current.left > scores.current.right
+              ? `Spieler 1 gewinnt ${scores.current.left}:${scores.current.right}`
+              : `Spieler 2 gewinnt ${scores.current.right}:${scores.current.left}`;
+          session.finish(0, label);
+        }
+      } else {
+        guestOver.current = false;
+      }
+    }
+  }
 
   function resetBall(direction: number) {
     ball.current = { x: W / 2, y: H / 2, vx: 0, vy: 0 };
     serve.current = 850;
-    const angle = (Math.random() - 0.5) * 0.6;
-    window.setTimeout(() => {
-      ball.current.vx = Math.cos(angle) * 380 * direction;
-      ball.current.vy = Math.sin(angle) * 380;
-    }, 0);
     serveDirection.current = direction;
   }
-
-  const serveDirection = useRef(1);
 
   function reset() {
     left.current = { y: H / 2 };
@@ -46,6 +127,9 @@ export default function Pong2P({ session, game }: GameProps) {
     serve.current = 900;
     serveDirection.current = Math.random() < 0.5 ? 1 : -1;
     dead.current = false;
+    guestOver.current = false;
+    sendClock.current = 0;
+    remote.current = { up: false, down: false };
     setDisplay({ left: 0, right: 0 });
   }
 
@@ -55,8 +139,14 @@ export default function Pong2P({ session, game }: GameProps) {
     sfx.point();
     if (scores.current[scorer] >= WIN_SCORE) {
       dead.current = true;
+      sendSnapshot();
       sfx.win();
-      session.finish(0, scorer === 'left' ? `Spieler 1 gewinnt ${scores.current.left}:${scores.current.right}` : `Spieler 2 gewinnt ${scores.current.right}:${scores.current.left}`);
+      session.finish(
+        0,
+        scorer === 'left'
+          ? `Spieler 1 gewinnt ${scores.current.left}:${scores.current.right}`
+          : `Spieler 2 gewinnt ${scores.current.right}:${scores.current.left}`,
+      );
       return;
     }
     resetBall(scorer === 'left' ? 1 : -1);
@@ -68,10 +158,19 @@ export default function Pong2P({ session, game }: GameProps) {
     const held = keys.current;
     const speed = 470;
 
-    if (held.has('w') || held.has('W')) left.current.y -= speed * dt;
-    if (held.has('s') || held.has('S')) left.current.y += speed * dt;
-    if (held.has('ArrowUp')) right.current.y -= speed * dt;
-    if (held.has('ArrowDown')) right.current.y += speed * dt;
+    // the host drives the left paddle; the guest's paddle follows its messages
+    if (!online || isHost) {
+      if (held.has('w') || held.has('W')) left.current.y -= speed * dt;
+      if (held.has('s') || held.has('S')) left.current.y += speed * dt;
+    }
+    if (!online) {
+      if (held.has('ArrowUp')) right.current.y -= speed * dt;
+      if (held.has('ArrowDown')) right.current.y += speed * dt;
+    } else if (remote.current.up) {
+      right.current.y -= speed * dt;
+    } else if (remote.current.down) {
+      right.current.y += speed * dt;
+    }
 
     left.current.y = Math.max(PADDLE_H / 2 + 8, Math.min(H - PADDLE_H / 2 - 8, left.current.y));
     right.current.y = Math.max(PADDLE_H / 2 + 8, Math.min(H - PADDLE_H / 2 - 8, right.current.y));
@@ -173,24 +272,68 @@ export default function Pong2P({ session, game }: GameProps) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [session.run]);
 
+  // A fresh room starts on an empty board; the guest asks for the host's board.
+  const wasConnected = useRef(false);
+  useEffect(() => {
+    const nowConnected = online && room.status === 'connected';
+    if (nowConnected && !wasConnected.current) {
+      if (isHost) {
+        reset();
+        sendSnapshot();
+      } else {
+        room.send({ t: 'hello' });
+      }
+    }
+    wasConnected.current = nowConnected;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [online, room.status, isHost]);
+
   useKeys({
     active: session.status === 'playing',
     prevent: ['ArrowUp', 'ArrowDown', ' '],
-    down: (key) => keys.current.add(key),
-    up: (key) => keys.current.delete(key),
+    down: (key) => {
+      keys.current.add(key);
+      sendInput();
+    },
+    up: (key) => {
+      keys.current.delete(key);
+      sendInput();
+    },
   });
 
   /* Held keys would otherwise stick when the game is paused or restarted. */
   useEffect(() => {
-    if (session.status !== 'playing') keys.current.clear();
+    if (session.status !== 'playing') {
+      keys.current.clear();
+      sendInput();
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [session.status]);
 
-  const holdKey = (key: string) => keys.current.add(key);
-  const releaseKey = (key: string) => keys.current.delete(key);
+  const holdKey = (key: string) => {
+    keys.current.add(key);
+    sendInput();
+  };
+  const releaseKey = (key: string) => {
+    keys.current.delete(key);
+    sendInput();
+  };
 
   useRafLoop((dt) => {
-    update(dt);
+    // the guest only draws what the host sends
+    if (online && !isHost) {
+      draw();
+      return;
+    }
+    if (!online || connected) update(dt);
     draw();
+    if (online && isHost) {
+      sendClock.current += dt;
+      if (sendClock.current >= SEND_EVERY) {
+        sendClock.current = 0;
+        sendSnapshot();
+      }
+    }
   }, session.status === 'playing');
 
   return (
@@ -201,6 +344,11 @@ export default function Pong2P({ session, game }: GameProps) {
         <>
           <span className="gstatus" style={{ color: '#facc15' }}>P1 <b>{display.left}</b></span>
           <span className="gstatus" style={{ color: '#22d3ee' }}>P2 <b>{display.right}</b></span>
+          {online ? (
+            <span className="gstatus">
+              {connected ? `🌐 du spielst ${isHost ? 'links' : 'rechts'}` : '🌐 nicht verbunden'}
+            </span>
+          ) : null}
         </>
       }
     >
@@ -228,9 +376,32 @@ export default function Pong2P({ session, game }: GameProps) {
             onUp={releaseKey}
           />
         </div>
+        <ModeBar
+          online={online}
+          onLocal={() => {
+            room.leave();
+            setMode('local');
+            reset();
+          }}
+          onOnline={() => {
+            setMode('online');
+            reset();
+          }}
+        />
+        {online ? (
+          <OnlinePanel
+            room={room}
+            connected={
+              <>
+                Verbunden · du spielst <b>{isHost ? 'links (P1)' : 'rechts (P2)'}</b> · Raum <b>{room.code}</b>
+              </>
+            }
+          />
+        ) : null}
         <p className="game-hint">
-          Spieler 1: W / S oder linkes Touch-Pad · Spieler 2: ↑ / ↓ oder rechtes Touch-Pad · Erster mit 7 Punkten
-          gewinnt.
+          {online
+            ? 'Du steuerst nur deinen Schläger: links ↑/↓ bzw. rechtes Touch-Pad · Erster mit 7 Punkten gewinnt.'
+            : 'Spieler 1: W / S oder linkes Touch-Pad · Spieler 2: ↑ / ↓ oder rechtes Touch-Pad · Erster mit 7 Punkten gewinnt.'}
         </p>
       </div>
     </GameStage>

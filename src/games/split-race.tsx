@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
 import { GameStage } from '../components/GameStage';
+import { ModeBar, OnlinePanel } from '../components/OnlinePanel';
 import { useCanvasSize, useKeys, useRafLoop } from '../lib/hooks';
+import { useOnlineRoom } from '../lib/online-room';
 import { sfx } from '../lib/sound';
 import type { GameProps } from './types';
 import { drawBackdrop, drawGrid, drawText, fillRound } from './lib/canvas';
@@ -15,20 +17,31 @@ const CAR_H = 46;
 const ROAD_TOP = 20;
 const ROAD_BOTTOM = H - 20;
 const FINISH_LINES = 4000;
+/** the host mirrors the road this often (ms) */
+const SEND_EVERY = 55;
 
 type Car = { x: number; y: number; speed: number; dist: number; color: string };
 /* the car sits at a fixed screen height; the road scrolls underneath it */
 const CAR_Y = ROAD_BOTTOM - CAR_H - 10;
 const OBSTACLE_H = 40;
 
+type Obstacle = { lane: 0 | 1; y: number; w: number; hit: boolean };
+
 export default function SplitRace({ session, game }: GameProps) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   useCanvasSize(canvasRef, W, H);
+
+  const [mode, setMode] = useState<'local' | 'online'>('local');
+  const room = useOnlineRoom(receive, 'race');
+  const online = mode === 'online';
+  const isHost = room.role === 'host';
+  const connected = online && room.status === 'connected';
+
   const p1 = useRef<Car>({ x: 0, y: ROAD_BOTTOM - CAR_H - 10, speed: 0, dist: 0, color: '#22d3ee' });
   const p2 = useRef<Car>({ x: 0, y: ROAD_BOTTOM - CAR_H - 10, speed: 0, dist: 0, color: '#f472b6' });
   /* one scroll per lane, so a crash in lane 0 does not move lane 1 */
   const scroll = useRef<[number, number]>([0, 0]);
-  const obstacles = useRef<{ lane: 0 | 1; y: number; w: number; hit: boolean }[]>([]);
+  const obstacles = useRef<Obstacle[]>([]);
   const lastHitSfx = useRef(0);
   const done = useRef<string | null>(null);
   /* the meters are drawn from state: reading the refs in JSX would freeze them */
@@ -38,6 +51,70 @@ export default function SplitRace({ session, game }: GameProps) {
   finishRef.current = session.finish;
   const statusRef = useRef(session.status);
   statusRef.current = session.status;
+  const sendClock = useRef(0);
+  const guestOver = useRef(false);
+
+  function sendSnapshot() {
+    if (!online || !isHost) return;
+    room.send({
+      t: 's',
+      x1: p1.current.x,
+      d1: p1.current.dist,
+      x2: p2.current.x,
+      d2: p2.current.dist,
+      sc: [scroll.current[0], scroll.current[1]],
+      ob: obstacles.current,
+      done: done.current,
+    });
+  }
+
+  function receive(raw: unknown) {
+    const data = raw as
+      | {
+          t?: string;
+          n?: number;
+          s?: number;
+          x1?: number;
+          d1?: number;
+          x2?: number;
+          d2?: number;
+          sc?: [number, number];
+          ob?: Obstacle[];
+          done?: string | null;
+          label?: string;
+        }
+      | null;
+    if (!data || typeof data !== 'object') return;
+
+    if (data.t === 'in' && isHost) {
+      if (typeof data.n === 'number') nudge(p2.current, 1, data.n);
+      if (typeof data.s === 'number') p2.current.speed = Math.max(80, Math.min(520, p2.current.speed + data.s));
+      return;
+    }
+    if (data.t === 'hello' && isHost) {
+      reset();
+      sendSnapshot();
+      return;
+    }
+    if (data.t === 's' && !isHost) {
+      p1.current.x = data.x1 ?? p1.current.x;
+      p1.current.dist = data.d1 ?? p1.current.dist;
+      p2.current.x = data.x2 ?? p2.current.x;
+      p2.current.dist = data.d2 ?? p2.current.dist;
+      if (data.sc) scroll.current = [data.sc[0], data.sc[1]];
+      if (Array.isArray(data.ob)) obstacles.current = data.ob.map((entry) => ({ ...entry }));
+      done.current = data.done ?? null;
+      setMeters({ p1: Math.round(p1.current.dist), p2: Math.round(p2.current.dist) });
+      if (data.done && !guestOver.current) {
+        guestOver.current = true;
+        finishRef.current(0, data.done);
+      }
+      return;
+    }
+    if (data.t === 'over' && !isHost && data.label) {
+      finishRef.current(0, data.label);
+    }
+  }
 
   function reset() {
     // both cars start in the middle of their lane, right in the obstacle line,
@@ -52,6 +129,8 @@ export default function SplitRace({ session, game }: GameProps) {
     }
     done.current = null;
     lastMeter.current = 0;
+    sendClock.current = 0;
+    guestOver.current = false;
     setMeters({ p1: 0, p2: 0 });
     session.setScore(0);
   }
@@ -60,6 +139,21 @@ export default function SplitRace({ session, game }: GameProps) {
     reset();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [session.run]);
+
+  const wasConnected = useRef(false);
+  useEffect(() => {
+    const nowConnected = online && room.status === 'connected';
+    if (nowConnected && !wasConnected.current) {
+      if (isHost) {
+        reset();
+        sendSnapshot();
+      } else {
+        room.send({ t: 'hello' });
+      }
+    }
+    wasConnected.current = nowConnected;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [online, room.status, isHost]);
 
   function laneBounds(lane: 0 | 1) {
     return { left: lane * LANE_W + 16, right: (lane + 1) * LANE_W - 16 - CAR_W };
@@ -123,14 +217,17 @@ export default function SplitRace({ session, game }: GameProps) {
     if (a.dist >= FINISH_LINES && b.dist >= FINISH_LINES) {
       done.current = 'Unentschieden – gleichauf im Ziel!';
       sfx.point();
+      sendSnapshot();
       finishRef.current(600, done.current);
     } else if (a.dist >= FINISH_LINES) {
       done.current = 'Spieler 1 gewinnt das Rennen!';
       sfx.win();
+      sendSnapshot();
       finishRef.current(1000, done.current);
     } else if (b.dist >= FINISH_LINES) {
       done.current = 'Spieler 2 gewinnt das Rennen!';
       sfx.win();
+      sendSnapshot();
       finishRef.current(1000, done.current);
     }
   }
@@ -179,28 +276,53 @@ export default function SplitRace({ session, game }: GameProps) {
     }
   }
 
+  /* the guest sends its steering to the host, which owns both cars */
+  const steerP2 = (delta: number) => {
+    if (online) {
+      if (!isHost && connected) room.send({ t: 'in', n: delta });
+      return;
+    }
+    nudge(p2.current, 1, delta);
+  };
+
+  const throttleP2 = (amount: number) => {
+    if (online) {
+      if (!isHost && connected) room.send({ t: 'in', s: amount });
+      return;
+    }
+    p2.current.speed = Math.max(80, Math.min(520, p2.current.speed + amount));
+  };
+
   useKeys({
     active: session.status === 'playing',
     prevent: ['ArrowUp', 'ArrowDown', 'w', 's'],
     down: (key) => {
       if (key === 'd' || key === 'D') nudge(p1.current, 0, 26);
       if (key === 'a' || key === 'A') nudge(p1.current, 0, -26);
-      if (key === 'ArrowRight') nudge(p2.current, 1, 26);
-      if (key === 'ArrowLeft') nudge(p2.current, 1, -26);
-      if (key === 'w' || key === 'W' || key === 'ArrowUp') {
-        const car = key === 'w' || key === 'W' ? p1.current : p2.current;
-        car.speed = Math.min(520, car.speed + 60);
-      }
-      if (key === 's' || key === 'S' || key === 'ArrowDown') {
-        const car = key === 's' || key === 'S' ? p1.current : p2.current;
-        car.speed = Math.max(80, car.speed - 120);
-      }
+      if (key === 'ArrowRight') steerP2(26);
+      if (key === 'ArrowLeft') steerP2(-26);
+      if (key === 'w' || key === 'W') p1.current.speed = Math.min(520, p1.current.speed + 60);
+      if (key === 's' || key === 'S') p1.current.speed = Math.max(80, p1.current.speed - 120);
+      if (key === 'ArrowUp') throttleP2(60);
+      if (key === 'ArrowDown') throttleP2(-120);
     },
   });
 
   useRafLoop((dt) => {
-    if (statusRef.current === 'playing') step(dt);
+    // the guest renders what the host sends, it does not simulate the road
+    if (online && !isHost) {
+      draw();
+      return;
+    }
+    if (statusRef.current === 'playing' && (!online || connected)) step(dt);
     draw();
+    if (online && isHost && connected) {
+      sendClock.current += dt;
+      if (sendClock.current >= SEND_EVERY) {
+        sendClock.current = 0;
+        sendSnapshot();
+      }
+    }
   }, session.status === 'playing');
 
   useEffect(() => {
@@ -216,6 +338,11 @@ export default function SplitRace({ session, game }: GameProps) {
         <>
           <span className="gstatus" style={{ color: '#22d3ee' }}>P1 <b>{meters.p1}</b> m</span>
           <span className="gstatus" style={{ color: '#f472b6' }}>P2 <b>{meters.p2}</b> m</span>
+          {online ? (
+            <span className="gstatus">
+              {connected ? `🌐 du fährst ${isHost ? 'P1 (A/D)' : 'P2 (←/→)'}` : '🌐 nicht verbunden'}
+            </span>
+          ) : null}
         </>
       }
     >
@@ -233,15 +360,41 @@ export default function SplitRace({ session, game }: GameProps) {
           </div>
           <div className="pong-pad arena-group">
             <span>P2</span>
-            <button type="button" className="touch-btn" onPointerDown={() => nudge(p2.current, 1, -26)}>
+            <button type="button" className="touch-btn" onPointerDown={() => steerP2(-26)}>
               ◀
             </button>
-            <button type="button" className="touch-btn" onPointerDown={() => nudge(p2.current, 1, 26)}>
+            <button type="button" className="touch-btn" onPointerDown={() => steerP2(26)}>
               ▶
             </button>
           </div>
         </div>
-        <p className="game-hint">Spieler 1: A/D lenken · Spieler 2: ←/→ lenken · Rote Hindernisse bremsen euch aus.</p>
+        <ModeBar
+          online={online}
+          onLocal={() => {
+            room.leave();
+            setMode('local');
+            reset();
+          }}
+          onOnline={() => {
+            setMode('online');
+            reset();
+          }}
+        />
+        {online ? (
+          <OnlinePanel
+            room={room}
+            connected={
+              <>
+                Verbunden · du fährst <b>{isHost ? 'P1 (A/D)' : 'P2 (Pfeiltasten)'}</b> · Raum <b>{room.code}</b>
+              </>
+            }
+          />
+        ) : null}
+        <p className="game-hint">
+          {online
+            ? `Du lenkst nur dein Auto mit ${isHost ? 'A/D' : 'den Pfeiltasten'} · Rote Hindernisse bremsen aus.`
+            : 'Spieler 1: A/D lenken · Spieler 2: ←/→ lenken · Rote Hindernisse bremsen euch aus.'}
+        </p>
       </div>
     </GameStage>
   );

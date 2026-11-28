@@ -20,7 +20,8 @@ export type RoomStatus =
   | 'closed'
   | 'error';
 
-const PREFIX = 'goyboy-ttt-';
+/** Every game gets its own id namespace so a code can never open the wrong board. */
+export type RoomPrefix = 'ttt' | 'pong' | 'reaction' | 'ladders' | 'rapid' | 'snake' | 'arena' | 'hockey' | 'race';
 /** No I, O, 0 or 1: codes get read out loud and typed by hand. */
 const ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 
@@ -73,7 +74,7 @@ export type OnlineRoom = {
   send: (message: unknown) => void;
 };
 
-export function useOnlineRoom(onMessage: (message: unknown) => void): OnlineRoom {
+export function useOnlineRoom(onMessage: (message: unknown) => void, prefix: RoomPrefix = 'ttt'): OnlineRoom {
   const [role, setRole] = useState<RoomRole | null>(null);
   const [code, setCode] = useState('');
   const [status, setStatus] = useState<RoomStatus>('idle');
@@ -146,7 +147,7 @@ export function useOnlineRoom(onMessage: (message: unknown) => void): OnlineRoom
     setCode(room);
     setStatus('opening');
 
-    const peer = new Peer(`${PREFIX}${room}`);
+    const peer = new Peer(`goyboy-${prefix}-${room}`);
     peerRef.current = peer;
     peer.on('open', () => setStatus((current) => (current === 'opening' ? 'waiting' : current)));
     peer.on('connection', (conn) => {
@@ -169,7 +170,7 @@ export function useOnlineRoom(onMessage: (message: unknown) => void): OnlineRoom
       setError(describe(failure));
       setStatus('error');
     });
-  }, [attach, teardown]);
+  }, [attach, teardown, prefix]);
   hostRef.current = host;
 
   const join = useCallback(
@@ -191,7 +192,7 @@ export function useOnlineRoom(onMessage: (message: unknown) => void): OnlineRoom
       peerRef.current = peer;
       peer.on('open', () => {
         if (peerRef.current !== peer) return;
-        attach(peer.connect(`${PREFIX}${room}`, { reliable: true }));
+        attach(peer.connect(`goyboy-${prefix}-${room}`, { reliable: true }));
       });
       peer.on('error', (failure) => {
         if (peerRef.current !== peer) return;
@@ -199,7 +200,7 @@ export function useOnlineRoom(onMessage: (message: unknown) => void): OnlineRoom
         setStatus('error');
       });
     },
-    [attach, teardown],
+    [attach, teardown, prefix],
   );
 
   const leave = useCallback(() => {

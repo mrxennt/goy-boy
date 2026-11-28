@@ -89,7 +89,7 @@ export default function Battleship({ session, game }: GameProps) {
       setTurn(next);
       setHandoffTo(next);
       setPhase('handoff');
-    }, 650);
+    }, 1400);
   };
 
   const grid = (player: 1 | 2, revealShips: boolean) => {

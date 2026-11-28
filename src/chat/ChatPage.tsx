@@ -325,11 +325,12 @@ function Workspace({ client, session }: { client: SupabaseClient; session: Sessi
     const cid = activeRef.current;
     if (!cid) return;
     if (document.visibilityState !== 'visible') return;
-    void client.rpc('mark_read', { p_conversation: cid });
     setConversations((previous) =>
       previous.map((item) => (item.id === cid ? { ...item, unreadCount: 0, lastReadAt: new Date().toISOString() } : item)),
     );
-    announceUnreadChange();
+    // Refresh the shell only after the marker is stored, otherwise the old
+    // count comes straight back from the server.
+    void client.rpc('mark_read', { p_conversation: cid }).then(() => announceUnreadChange());
   }, [client]);
 
   /* Thread: history, live inserts/updates, reactions and typing. */

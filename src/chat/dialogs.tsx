@@ -177,7 +177,7 @@ export function ProfileDialog({
           <span>Anzeigename</span>
           <input value={name} maxLength={40} onChange={(event) => setName(event.target.value)} placeholder="Wie dich andere sehen" />
         </label>
-        <p className="muted tiny">Deine E-Mail-Adresse sehen andere nie. Der Benutzername ist der Weg, über den man dich findet.</p>
+        <p className="muted tiny">Andere sehen nur deinen Benutzernamen. Der ist der Weg, über den man dich im Chat findet.</p>
         {error ? <p className="chat-error">{error}</p> : null}
         <div className="modal-foot">
           <button type="button" className="btn btn-ghost" onClick={onClose} disabled={busy}>

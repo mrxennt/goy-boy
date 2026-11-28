@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { Session, SupabaseClient } from '@supabase/supabase-js';
-import { chatRedirectUrl, supabase, supabaseConfigured } from '../lib/supabase';
+import { supabase, supabaseConfigured } from '../lib/supabase';
+import { AuthPanel } from './AuthPanel';
 import { sfx } from '../lib/sound';
 import { pushToast } from '../lib/toast';
 import {
@@ -96,81 +97,6 @@ function SetupNotice() {
 }
 
 /* ------------------------------------------------------------------- auth */
-
-function AuthPanel({ client }: { client: SupabaseClient }) {
-  const [email, setEmail] = useState('');
-  const [state, setState] = useState<'idle' | 'sending' | 'sent'>('idle');
-  const [error, setError] = useState<string | null>(null);
-
-  const submit = async (event: React.FormEvent) => {
-    event.preventDefault();
-    const address = email.trim();
-    if (!address) return;
-    setState('sending');
-    setError(null);
-    const { error: authError } = await client.auth.signInWithOtp({
-      email: address,
-      options: { emailRedirectTo: chatRedirectUrl() },
-    });
-    if (authError) {
-      setError(
-        authError.message.toLowerCase().includes('rate limit')
-          ? 'Zu viele Anmelde-Mails in kurzer Zeit. Warte ein paar Minuten.'
-          : authError.message,
-      );
-      setState('idle');
-      return;
-    }
-    sfx.point();
-    setState('sent');
-  };
-
-  return (
-    <div className="chat-auth panel">
-      <span className="eyebrow">Chat</span>
-      <h1>Reden statt nur zocken</h1>
-      <p className="muted">
-        Ein Konto braucht nur deine E-Mail. Wir schicken dir einen Anmelde-Link – kein Passwort, keine Werbung, keine
-        Weitergabe.
-      </p>
-
-      {state === 'sent' ? (
-        <div className="chat-sent">
-          <span aria-hidden>📬</span>
-          <div>
-            <b>Link unterwegs</b>
-            <p className="muted small">
-              Öffne die Mail an <b>{email.trim()}</b> und klicke den Link. Der Chat öffnet sich danach von selbst.
-            </p>
-          </div>
-        </div>
-      ) : (
-        <form onSubmit={submit} className="chat-auth-form">
-          <label className="field">
-            <span>E-Mail</span>
-            <input
-              type="email"
-              required
-              autoComplete="email"
-              value={email}
-              placeholder="du@example.com"
-              onChange={(event) => setEmail(event.target.value)}
-            />
-          </label>
-          <button type="submit" className="btn btn-primary" disabled={state === 'sending'}>
-            {state === 'sending' ? 'Wird gesendet…' : 'Anmelde-Link schicken'}
-          </button>
-        </form>
-      )}
-
-      {error ? <p className="chat-error">{error}</p> : null}
-      <p className="muted tiny">
-        Mit der Anmeldung akzeptierst du, dass Nachrichten auf dem Server gespeichert werden. Private Chats werden nicht
-        automatisch moderiert – Melden und Blockieren sind deshalb eingebaut.
-      </p>
-    </div>
-  );
-}
 
 function ChatApp({ client }: { client: SupabaseClient }) {
   const [session, setSession] = useState<Session | null>(null);
@@ -612,7 +538,7 @@ function Workspace({ client, session }: { client: SupabaseClient; session: Sessi
           </div>
 
           <div className="chat-sidebar-foot">
-            <span className="muted tiny">{session.user.email}</span>
+            <span className="muted tiny">{profile ? `@{profile.username}` : '…'}</span>
             <button type="button" className="chat-link" onClick={() => void signOut()}>
               Abmelden
             </button>

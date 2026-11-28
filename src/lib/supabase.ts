@@ -16,9 +16,3 @@ export const supabase: SupabaseClient | null =
         },
       })
     : null;
-
-/** Where the magic-link email sends the user back to (hash router). */
-export function chatRedirectUrl(): string {
-  const base = import.meta.env.BASE_URL || '/';
-  return `${window.location.origin}${base}#/chat`;
-}

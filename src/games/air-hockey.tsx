@@ -410,16 +410,18 @@ export default function AirHockey({ session, game }: GameProps) {
     active: session.status === 'playing' && !isAi,
     prevent: ['ArrowUp', 'ArrowDown', 'w', 's'],
     down: (key) => {
-      if (key === 'w' || key === 'W') left.current.y -= 46;
-      if (key === 's' || key === 'S') left.current.y += 46;
-      if (key === 'ArrowUp' || key === 'ArrowDown') {
-        const stepY = key === 'ArrowUp' ? -46 : 46;
-        if (online) {
-          if (!isHost && connected) room.send({ t: 'p', y: right.current.y + stepY });
-          return;
-        }
-        right.current.y += stepY;
+      const up = key === 'w' || key === 'W' || key === 'ArrowUp';
+      const down = key === 's' || key === 'S' || key === 'ArrowDown';
+      if (!up && !down) return;
+      const stepY = up ? -46 : 46;
+      if (online) {
+        // Both sides move their own mallet with W/S on their own keyboard.
+        if (isHost) left.current.y += stepY;
+        else if (connected) room.send({ t: 'p', y: right.current.y + stepY });
+        return;
       }
+      if (key === 'ArrowUp' || key === 'ArrowDown') right.current.y += stepY;
+      else left.current.y += stepY;
     },
   });
 
@@ -552,12 +554,12 @@ export default function AirHockey({ session, game }: GameProps) {
             room={room}
             connected={
               <>
-                Verbunden · du spielst <b>{isHost ? 'links' : 'rechts'}</b> · Raum <b>{room.code}</b>
+                Verbunden · du spielst <b>{isHost ? 'links' : 'rechts'}</b> · W/S · Raum <b>{room.code}</b>
               </>
             }
           />
         ) : null}
-        <p className="game-hint">{message}</p>
+        <p className="game-hint">{online ? `${message} · W/S bewegt deinen Schläger.` : message}</p>
       </div>
     </GameStage>
   );

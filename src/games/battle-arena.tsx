@@ -435,9 +435,12 @@ export default function BattleArena({ session, game }: GameProps) {
   const forwardInput = () => {
     if (!online || isHost) return;
     const held = keys.current;
-    const dx = (held.has('arrowright') ? 1 : 0) - (held.has('arrowleft') ? 1 : 0);
-    const dy = (held.has('arrowdown') ? 1 : 0) - (held.has('arrowup') ? 1 : 0);
-    room.send({ t: 'in', dx, dy });
+    // Online every player has WASD; the arrow keys stay as a second option.
+    const right = held.has('d') || held.has('arrowright');
+    const left = held.has('a') || held.has('arrowleft');
+    const down = held.has('s') || held.has('arrowdown');
+    const up = held.has('w') || held.has('arrowup');
+    room.send({ t: 'in', dx: (right ? 1 : 0) - (left ? 1 : 0), dy: (down ? 1 : 0) - (up ? 1 : 0) });
   };
 
   useKeys({
@@ -446,7 +449,10 @@ export default function BattleArena({ session, game }: GameProps) {
     down: (key) => {
       const normalised = key.toLowerCase();
       keys.current.add(normalised);
+      const fire = normalised === 'f' || normalised === '.' || normalised === ',';
       if (online && !isHost) {
+        // the guest fires with the same F as the host
+        if (fire && connected) room.send({ t: 'fire' });
         forwardInput();
         return;
       }
@@ -497,7 +503,7 @@ export default function BattleArena({ session, game }: GameProps) {
         <canvas ref={canvasRef} className="game-canvas" style={{ maxWidth: W }} />
         <div className="arena-pad">
           <div className="arena-group">
-            <span>P1</span>
+            <span>{online ? 'Du' : 'P1'}</span>
             <button type="button" className="touch-btn" onPointerDown={() => control('w', true)} onPointerUp={() => control('w', false)} onPointerLeave={() => control('w', false)}>
               ▲
             </button>
@@ -510,10 +516,11 @@ export default function BattleArena({ session, game }: GameProps) {
             <button type="button" className="touch-btn" onPointerDown={() => control('d', true)} onPointerUp={() => control('d', false)} onPointerLeave={() => control('d', false)}>
               ▶
             </button>
-            <button type="button" className="touch-btn fire" onClick={() => shoot(1)}>
+            <button type="button" className="touch-btn fire" onClick={() => shoot(online && !isHost ? 2 : 1)}>
               F
             </button>
           </div>
+          {!online ? (
           <div className="arena-group">
             <span>P2</span>
             <button type="button" className="touch-btn" onPointerDown={() => control('arrowup', true)} onPointerUp={() => control('arrowup', false)} onPointerLeave={() => control('arrowup', false)}>
@@ -532,6 +539,7 @@ export default function BattleArena({ session, game }: GameProps) {
               .
             </button>
           </div>
+          ) : null}
         </div>
         <ModeBar
           online={online}
@@ -550,7 +558,7 @@ export default function BattleArena({ session, game }: GameProps) {
             room={room}
             connected={
               <>
-                Verbunden · du steuerst <b>{isHost ? 'P1 (WASD + F)' : 'P2 (Pfeile + Punkt)'}</b> · Raum <b>{room.code}</b>
+                Verbunden · du steuerst <b>{isHost ? 'P1 (WASD + F)' : 'P2 (WASD + F)'}</b> · Raum <b>{room.code}</b>
               </>
             }
           />
@@ -558,7 +566,7 @@ export default function BattleArena({ session, game }: GameProps) {
         <p className="game-hint">
           {ui.message ||
             (online
-              ? 'Du steuerst nur deinen Panzer · zwei Runden gewinnen das Match.'
+              ? 'Du steuerst deinen Panzer mit WASD und feuerst mit F · zwei Runden gewinnen das Match.'
               : 'Spieler 1: WASD + F · Spieler 2: Pfeiltasten + Punkt')}
         </p>
       </div>

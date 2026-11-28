@@ -58,7 +58,12 @@ export default function Pong2P({ session, game }: GameProps) {
   function sendInput() {
     if (!online || isHost || room.status !== 'connected') return;
     const held = keys.current;
-    room.send({ t: 'in', u: held.has('ArrowUp'), d: held.has('ArrowDown') });
+    // Online sits every player at their own keyboard, so both use W/S.
+    room.send({
+      t: 'in',
+      u: held.has('w') || held.has('W') || held.has('ArrowUp'),
+      d: held.has('s') || held.has('S') || held.has('ArrowDown'),
+    });
   }
 
   function receive(raw: unknown) {
@@ -356,7 +361,7 @@ export default function Pong2P({ session, game }: GameProps) {
         <canvas ref={canvasRef} className="game-canvas" style={{ maxWidth: W }} />
         <div className="pong-touch">
           <TouchPad
-            label="Spieler 1"
+            label={online ? 'Du' : 'Spieler 1'}
             className="pong-pad is-p1"
             buttons={[
               { key: 'w', label: '▲', aria: 'Spieler 1 hoch', className: 'up' },
@@ -365,16 +370,18 @@ export default function Pong2P({ session, game }: GameProps) {
             onDown={holdKey}
             onUp={releaseKey}
           />
-          <TouchPad
-            label="Spieler 2"
-            className="pong-pad is-p2"
-            buttons={[
-              { key: 'ArrowUp', label: '▲', aria: 'Spieler 2 hoch', className: 'up' },
-              { key: 'ArrowDown', label: '▼', aria: 'Spieler 2 runter', className: 'down' },
-            ]}
-            onDown={holdKey}
-            onUp={releaseKey}
-          />
+          {!online ? (
+            <TouchPad
+              label="Spieler 2"
+              className="pong-pad is-p2"
+              buttons={[
+                { key: 'ArrowUp', label: '▲', aria: 'Spieler 2 hoch', className: 'up' },
+                { key: 'ArrowDown', label: '▼', aria: 'Spieler 2 runter', className: 'down' },
+              ]}
+              onDown={holdKey}
+              onUp={releaseKey}
+            />
+          ) : null}
         </div>
         <ModeBar
           online={online}
@@ -393,14 +400,14 @@ export default function Pong2P({ session, game }: GameProps) {
             room={room}
             connected={
               <>
-                Verbunden · du spielst <b>{isHost ? 'links (P1)' : 'rechts (P2)'}</b> · Raum <b>{room.code}</b>
+                Verbunden · du spielst <b>{isHost ? 'links (P1)' : 'rechts (P2)'}</b> · W/S · Raum <b>{room.code}</b>
               </>
             }
           />
         ) : null}
         <p className="game-hint">
           {online
-            ? 'Du steuerst nur deinen Schläger: links ↑/↓ bzw. rechtes Touch-Pad · Erster mit 7 Punkten gewinnt.'
+            ? 'Du steuerst deinen Schläger mit W/S (Pfeiltasten gehen auch) oder dem Touch-Pad · Erster mit 7 Punkten gewinnt.'
             : 'Spieler 1: W / S oder linkes Touch-Pad · Spieler 2: ↑ / ↓ oder rechtes Touch-Pad · Erster mit 7 Punkten gewinnt.'}
         </p>
       </div>

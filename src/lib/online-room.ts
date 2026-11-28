@@ -21,7 +21,7 @@ export type RoomStatus =
   | 'error';
 
 /** Every game gets its own id namespace so a code can never open the wrong board. */
-export type RoomPrefix = 'ttt' | 'pong' | 'reaction' | 'ladders' | 'rapid' | 'snake' | 'arena' | 'hockey' | 'race';
+export type RoomPrefix = 'ttt' | 'pong' | 'reaction' | 'ladders' | 'rapid' | 'snake' | 'arena' | 'hockey' | 'race' | 'chess';
 /** No I, O, 0 or 1: codes get read out loud and typed by hand. */
 const ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 

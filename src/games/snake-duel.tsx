@@ -309,6 +309,11 @@ export default function SnakeDuel({ session, game }: GameProps) {
               : key === 'd' || key === 'D' ? { x: 1, y: 0 }
                 : null;
       if (dir) {
+        // Online both play on their own keyboard with WASD; the host owns P1.
+        if (online && !isHost) {
+          if (connected) room.send({ t: 'dir', d: dir });
+          return;
+        }
         steer('p1', dir);
         return;
       }
@@ -382,14 +387,14 @@ export default function SnakeDuel({ session, game }: GameProps) {
             room={room}
             connected={
               <>
-                Verbunden · du steuerst <b>{isHost ? 'P1 (WASD)' : 'P2 (Pfeiltasten)'}</b> · Raum <b>{room.code}</b>
+                Verbunden · du steuerst <b>{isHost ? 'P1 (WASD)' : 'P2 (WASD)'}</b> · Raum <b>{room.code}</b>
               </>
             }
           />
         ) : null}
         <p className="game-hint">
           {online
-            ? `Du steuerst nur deine Schlange mit ${isHost ? 'WASD' : 'den Pfeiltasten'} · Wer zuerst in Wand, sich selbst oder den Gegner läuft, verliert.`
+            ? 'Du steuerst nur deine Schlange mit WASD · Wer zuerst in Wand, sich selbst oder den Gegner läuft, verliert.'
             : 'Spieler 1: WASD · Spieler 2: Pfeiltasten · Wer zuerst in Wand, sich selbst oder den Gegner läuft, verliert.'}
         </p>
       </div>

@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { GameStage } from '../components/GameStage';
+import { OnlinePanel } from '../components/OnlinePanel';
 import { useDifficulty } from '../lib/hooks';
+import { useOnlineRoom } from '../lib/online-room';
 import { sfx } from '../lib/sound';
 import type { GameProps } from './types';
 
@@ -443,6 +445,7 @@ function outcomeOf(state: State): string | null {
 }
 
 export default function Chess({ session, game }: GameProps) {
+  const [mode, setMode] = useState<'local' | 'ai' | 'online'>('ai');
   const [history, setHistory] = useState<State[]>([initialState()]);
   const [selected, setSelected] = useState<Square | null>(null);
   const [lastMove, setLastMove] = useState<Move | null>(null);
@@ -454,6 +457,25 @@ export default function Chess({ session, game }: GameProps) {
   const aiLevel = levelOf(level);
   const state = history[history.length - 1];
 
+  const room = useOnlineRoom(receive, 'chess');
+  const online = mode === 'online';
+  const vsAi = mode === 'ai';
+  const isHost = room.role === 'host';
+  const connected = online && room.status === 'connected';
+  /** Online the host is white; solo white is the human; local both share the screen. */
+  const seat: Color = isHost ? 'w' : 'b';
+  const myColor: Color | null = online ? seat : vsAi ? 'w' : null;
+  const mover: Color = myColor ?? state.turn;
+
+  const stateRef = useRef(state);
+  stateRef.current = state;
+  const notationRef = useRef(notation);
+  notationRef.current = notation;
+  const lastMoveRef = useRef(lastMove);
+  lastMoveRef.current = lastMove;
+  const resultRef = useRef(result);
+  resultRef.current = result;
+
   const captured = useMemo(
     () => ({
       white: missingPieces(state.board, 'w'),
@@ -463,10 +485,7 @@ export default function Chess({ session, game }: GameProps) {
     [state.board],
   );
 
-  const boardMoves = useMemo(
-    () => (state.turn === 'w' ? legalMoves(state, 'w') : []),
-    [state],
-  );
+  const boardMoves = useMemo(() => legalMoves(state, mover), [state, mover]);
 
   const checkedKing = useMemo(() => {
     if (!inCheck(state, state.turn)) return null;
@@ -485,6 +504,9 @@ export default function Chess({ session, game }: GameProps) {
 
   useEffect(() => {
     reset();
+    // A restart on the guest's screen has to reset the host's board as well.
+    if (online && !isHost && room.status === 'connected') room.send({ t: 'restart' });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [session.run, reset]);
 
   const finishRef = useRef(session.finish);
@@ -496,8 +518,91 @@ export default function Chess({ session, game }: GameProps) {
     finishRef.current(0, label);
   }, []);
 
+  /** The host keeps the board, the guest sends moves and mirrors snapshots. */
+  function receive(raw: unknown) {
+    const data = raw as
+      | { t?: string; state?: State; notation?: string[]; lastMove?: Move | null; result?: string | null; move?: Move }
+      | null;
+    if (!data || typeof data !== 'object') return;
+
+    if (data.t === 'hello' && isHost) {
+      room.send({
+        t: 'state',
+        state: stateRef.current,
+        notation: notationRef.current,
+        lastMove: lastMoveRef.current,
+        result: resultRef.current,
+      });
+      return;
+    }
+
+    if (data.t === 'restart' && isHost) {
+      session.restart();
+      return;
+    }
+
+    if (data.t === 'move' && isHost) {
+      const move = data.move;
+      if (!move || !move.from || !move.to) return;
+      if (![move.from.r, move.from.c, move.to.r, move.to.c].every(Number.isInteger)) return;
+      const current = stateRef.current;
+      if (current.turn !== 'b' || resultRef.current) return;
+      const accepted = legalMoves(current, 'b').some(
+        (candidate) =>
+          same(candidate.from, move.from) &&
+          same(candidate.to, move.to) &&
+          (candidate.promotion ?? null) === (move.promotion ?? null),
+      );
+      if (accepted) commitMove(move);
+      return;
+    }
+
+    if (data.t === 'state' && !isHost) {
+      const remote = data.state;
+      if (!remote || !Array.isArray(remote.board) || remote.board.length !== 8) return;
+      if (!remote.board.every((row) => Array.isArray(row) && row.length === 8)) return;
+      setHistory([remote]);
+      setNotation(Array.isArray(data.notation) ? data.notation : []);
+      setLastMove(data.lastMove ?? null);
+      setSelected(null);
+      setPromotion(null);
+      if (data.result) {
+        if (!resultRef.current) finishWith(data.result);
+      } else {
+        setResult(null);
+        // The host started a new game while this screen still showed the old one.
+        if (session.status === 'over') session.restart();
+      }
+    }
+  }
+
+  // Every move the referee makes is mirrored to the guest.
+  useEffect(() => {
+    if (!online || !isHost || room.status !== 'connected') return;
+    room.send({ t: 'state', state, notation, lastMove, result });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [online, isHost, room.status, state, notation, lastMove, result]);
+
+  // A fresh connection starts both boards empty; the guest asks for the snapshot.
+  const wasConnected = useRef(false);
+  useEffect(() => {
+    const nowConnected = online && room.status === 'connected';
+    if (nowConnected && !wasConnected.current) {
+      reset();
+      if (!isHost) room.send({ t: 'hello' });
+    }
+    wasConnected.current = nowConnected;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [online, room.status, isHost]);
+
   const commitMove = useCallback(
     (move: Move) => {
+      if (online && !isHost) {
+        room.send({ t: 'move', move });
+        setSelected(null);
+        setPromotion(null);
+        return;
+      }
       const next = applyMove(state, move);
       setHistory((list) => [...list, next]);
       setNotation((list) => [...list, moveNotation(state, move, next)]);
@@ -511,11 +616,11 @@ export default function Chess({ session, game }: GameProps) {
       const outcome = outcomeOf(next);
       if (outcome) finishWith(outcome);
     },
-    [state, finishWith],
+    [state, finishWith, online, isHost, room.send],
   );
 
   useEffect(() => {
-    if (session.status !== 'playing' || result) return;
+    if (!vsAi || session.status !== 'playing' || result) return;
     if (state.turn !== 'b') return;
     setThinking(true);
     const timer = window.setTimeout(() => {
@@ -538,10 +643,14 @@ export default function Chess({ session, game }: GameProps) {
       window.clearTimeout(timer);
       setThinking(false);
     };
-  }, [state, session.status, result, finishWith, aiLevel]);
+  }, [state, session.status, result, finishWith, aiLevel, vsAi]);
 
   function handleSquare(r: number, c: number) {
-    if (session.status !== 'playing' || result || state.turn !== 'w' || thinking || promotion) return;
+    if (session.status !== 'playing' || result || thinking || promotion) return;
+    if (online && !connected) return;
+    // Local play lets whoever is on the move pick their own pieces.
+    const color = myColor ?? state.turn;
+    if (state.turn !== color) return;
     const piece = state.board[r][c];
     if (selected) {
       const candidates = boardMoves.filter((move) => same(move.from, selected) && move.to.r === r && move.to.c === c);
@@ -555,7 +664,7 @@ export default function Chess({ session, game }: GameProps) {
         return;
       }
     }
-    if (piece && piece.color === 'w') {
+    if (piece && piece.color === color) {
       setSelected({ r, c });
       sfx.click();
     } else {
@@ -564,9 +673,11 @@ export default function Chess({ session, game }: GameProps) {
   }
 
   function undo() {
-    if (thinking || session.status !== 'playing') return;
-    setHistory((list) => (list.length > 2 ? list.slice(0, list.length - 2) : list));
-    setNotation((list) => (list.length > 2 ? list.slice(0, list.length - 2) : list));
+    if (online || thinking || session.status !== 'playing') return;
+    // Solo takes back the pair of moves, a shared board only the last one.
+    const drop = vsAi ? 2 : 1;
+    setHistory((list) => (list.length > drop ? list.slice(0, list.length - drop) : list));
+    setNotation((list) => (list.length > drop ? list.slice(0, list.length - drop) : list));
     setLastMove(null);
     setSelected(null);
     setResult(null);
@@ -576,13 +687,25 @@ export default function Chess({ session, game }: GameProps) {
 
   const turnLabel = result
     ? result
-    : state.turn === 'w'
-      ? inCheck(state, 'w')
-        ? 'Schach! Du bist am Zug.'
-        : 'Du bist am Zug (Weiß)'
-      : thinking
-        ? 'KI denkt…'
-        : 'KI ist am Zug';
+    : online
+      ? !connected
+        ? 'Noch nicht verbunden'
+        : state.turn === seat
+          ? inCheck(state, seat)
+            ? 'Schach! Du bist am Zug.'
+            : 'Du bist am Zug'
+          : 'Gegner ist am Zug'
+      : state.turn === 'w'
+        ? inCheck(state, 'w')
+          ? 'Schach! Weiß ist am Zug.'
+          : vsAi
+            ? 'Du bist am Zug (Weiß)'
+            : 'Weiß am Zug'
+        : thinking
+          ? 'KI denkt…'
+          : vsAi
+            ? 'KI ist am Zug'
+            : 'Schwarz am Zug';
 
   return (
     <GameStage
@@ -590,34 +713,74 @@ export default function Chess({ session, game }: GameProps) {
       session={session}
       hud={
         <>
-          <span className={`gstatus ${state.turn === 'w' ? 'is-turn' : ''}`}>⚪ Du</span>
-          <span className={`gstatus ${state.turn === 'b' ? 'is-turn' : ''}`}>⚫ KI</span>
+          <span className={`gstatus ${state.turn === 'w' ? 'is-turn' : ''}`}>
+            ⚪ {online ? (isHost ? 'Du (Weiß)' : 'Gegner') : vsAi ? 'Du' : 'Weiß'}
+          </span>
+          <span className={`gstatus ${state.turn === 'b' ? 'is-turn' : ''}`}>
+            ⚫ {online ? (isHost ? 'Gegner' : 'Du (Schwarz)') : vsAi ? 'KI' : 'Schwarz'}
+          </span>
           {inCheck(state, state.turn) && !result ? <span className="gstatus warn">Schach</span> : null}
         </>
       }
     >
       <div className="game-wrap chess-wrap">
         <div className="game-toolbar">
-          <button type="button" className="gbtn" onClick={undo} disabled={history.length <= 2}>
-            ↶ Zug zurück
+          <button
+            type="button"
+            className={`gbtn ${mode === 'local' ? 'is-active' : ''}`}
+            onClick={() => {
+              room.leave();
+              setMode('local');
+              reset();
+            }}
+          >
+            👥 Lokal
           </button>
+          <button
+            type="button"
+            className={`gbtn ${vsAi ? 'is-active' : ''}`}
+            onClick={() => {
+              room.leave();
+              setMode('ai');
+              reset();
+            }}
+          >
+            🤖 Gegen KI
+          </button>
+          <button
+            type="button"
+            className={`gbtn ${online ? 'is-active' : ''}`}
+            onClick={() => {
+              setMode('online');
+              reset();
+            }}
+          >
+            🌐 Online
+          </button>
+          {!online ? (
+            <button type="button" className="gbtn" onClick={undo} disabled={history.length <= 1}>
+              ↶ Zug zurück
+            </button>
+          ) : null}
           <span className="gstatus">{turnLabel}</span>
-          <div className="diff-row" role="group" aria-label="Schwierigkeit">
-            {(Object.keys(LEVELS) as Level[]).map((id) => (
-              <button
-                key={id}
-                type="button"
-                className={`gbtn diff-btn ${aiLevel === id ? 'is-active' : ''}`}
-                onClick={() => {
-                  setLevel(id);
-                  sfx.click();
-                }}
-                aria-pressed={aiLevel === id}
-              >
-                {LEVELS[id].label}
-              </button>
-            ))}
-          </div>
+          {vsAi ? (
+            <div className="diff-row" role="group" aria-label="Schwierigkeit">
+              {(Object.keys(LEVELS) as Level[]).map((id) => (
+                <button
+                  key={id}
+                  type="button"
+                  className={`gbtn diff-btn ${aiLevel === id ? 'is-active' : ''}`}
+                  onClick={() => {
+                    setLevel(id);
+                    sfx.click();
+                  }}
+                  aria-pressed={aiLevel === id}
+                >
+                  {LEVELS[id].label}
+                </button>
+              ))}
+            </div>
+          ) : null}
         </div>
 
         <div className="chess-board" role="grid" aria-label="Schachbrett">
@@ -656,6 +819,17 @@ export default function Chess({ session, game }: GameProps) {
             }),
           )}
         </div>
+
+        {online ? (
+          <OnlinePanel
+            room={room}
+            connected={
+              <>
+                Verbunden · du spielst <b>{isHost ? 'Weiß' : 'Schwarz'}</b> · Raum <b>{room.code}</b>
+              </>
+            }
+          />
+        ) : null}
 
         {promotion ? (
           <div className="promotion-bar">
@@ -734,7 +908,13 @@ export default function Chess({ session, game }: GameProps) {
           </div>
         </div>
 
-        <p className="game-hint">Klicke eine weiße Figur und dann das Zielfeld. Alle Regeln inklusive Rochade, En Passant und Umwandlung.</p>
+        <p className="game-hint">
+          {online
+            ? 'Der Host spielt Weiß, der Gast Schwarz. Figur anklicken, Zielfeld anklicken – alle Regeln inklusive Rochade, En Passant und Umwandlung.'
+            : mode === 'local'
+              ? 'Abwechselnd am selben Gerät: Figur anklicken, Zielfeld anklicken. Alle Regeln inklusive Rochade, En Passant und Umwandlung.'
+              : 'Klicke eine weiße Figur und dann das Zielfeld. Alle Regeln inklusive Rochade, En Passant und Umwandlung.'}
+        </p>
       </div>
     </GameStage>
   );

@@ -266,7 +266,7 @@ export default function SplitRace({ session, game }: GameProps) {
     });
 
     drawText(ctx, 'P1  A/D', LANE_W / 2, H - 14, 11, 'rgba(34, 211, 238, 0.8)', 'center', '800');
-    drawText(ctx, 'P2  ←/→', LANE_W + LANE_W / 2, H - 14, 11, 'rgba(244, 114, 182, 0.8)', 'center', '800');
+    drawText(ctx, online ? 'P2  A/D' : 'P2  ←/→', LANE_W + LANE_W / 2, H - 14, 11, 'rgba(244, 114, 182, 0.8)', 'center', '800');
     ctx.fillStyle = 'rgba(226, 232, 240, 0.35)';
     ctx.fillRect(LANE_W - 2, 0, 4, H);
 
@@ -293,16 +293,34 @@ export default function SplitRace({ session, game }: GameProps) {
     p2.current.speed = Math.max(80, Math.min(520, p2.current.speed + amount));
   };
 
+  /* in a room both drivers steer their own car with A/D and W/S */
+  const steerOwn = (delta: number) => {
+    if (online && !isHost) {
+      if (connected) room.send({ t: 'in', n: delta });
+      return;
+    }
+    nudge(p1.current, 0, delta);
+  };
+
+  const throttleOwn = (amount: number) => {
+    if (online && !isHost) {
+      if (connected) room.send({ t: 'in', s: amount });
+      return;
+    }
+    p1.current.speed = Math.max(80, Math.min(520, p1.current.speed + amount));
+  };
+
   useKeys({
     active: session.status === 'playing',
     prevent: ['ArrowUp', 'ArrowDown', 'w', 's'],
     down: (key) => {
-      if (key === 'd' || key === 'D') nudge(p1.current, 0, 26);
-      if (key === 'a' || key === 'A') nudge(p1.current, 0, -26);
+      if (key === 'd' || key === 'D') steerOwn(26);
+      if (key === 'a' || key === 'A') steerOwn(-26);
+      if (key === 'w' || key === 'W') throttleOwn(60);
+      if (key === 's' || key === 'S') throttleOwn(-120);
+      // arrows stay as an alternative for the guest, as in local mode
       if (key === 'ArrowRight') steerP2(26);
       if (key === 'ArrowLeft') steerP2(-26);
-      if (key === 'w' || key === 'W') p1.current.speed = Math.min(520, p1.current.speed + 60);
-      if (key === 's' || key === 'S') p1.current.speed = Math.max(80, p1.current.speed - 120);
       if (key === 'ArrowUp') throttleP2(60);
       if (key === 'ArrowDown') throttleP2(-120);
     },
@@ -340,7 +358,7 @@ export default function SplitRace({ session, game }: GameProps) {
           <span className="gstatus" style={{ color: '#f472b6' }}>P2 <b>{meters.p2}</b> m</span>
           {online ? (
             <span className="gstatus">
-              {connected ? `🌐 du fährst ${isHost ? 'P1 (A/D)' : 'P2 (←/→)'}` : '🌐 nicht verbunden'}
+              {connected ? `🌐 du fährst ${isHost ? 'P1 (A/D)' : 'P2 (A/D)'}` : '🌐 nicht verbunden'}
             </span>
           ) : null}
         </>
@@ -385,14 +403,14 @@ export default function SplitRace({ session, game }: GameProps) {
             room={room}
             connected={
               <>
-                Verbunden · du fährst <b>{isHost ? 'P1 (A/D)' : 'P2 (Pfeiltasten)'}</b> · Raum <b>{room.code}</b>
+                Verbunden · du fährst <b>{isHost ? 'P1 (A/D + W/S)' : 'P2 (A/D + W/S)'}</b> · Raum <b>{room.code}</b>
               </>
             }
           />
         ) : null}
         <p className="game-hint">
           {online
-            ? `Du lenkst nur dein Auto mit ${isHost ? 'A/D' : 'den Pfeiltasten'} · Rote Hindernisse bremsen aus.`
+            ? 'Du lenkst nur dein Auto mit A/D und regelst das Tempo mit W/S · Rote Hindernisse bremsen aus.'
             : 'Spieler 1: A/D lenken · Spieler 2: ←/→ lenken · Rote Hindernisse bremsen euch aus.'}
         </p>
       </div>

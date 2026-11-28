@@ -31,6 +31,17 @@ type MembershipRow = {
   conversations: { id: string; kind: 'dm' | 'group'; title: string | null };
 };
 
+type UnreadCountRow = {
+  conversation_id: string;
+  unread_count: number;
+};
+
+const BASE_TITLE = 'GOY BOY — Click. Play. Have Fun.';
+
+function unreadTitle(count: number): string {
+  return count > 0 ? `(${count > 99 ? '99+' : count}) GOY BOY` : BASE_TITLE;
+}
+
 function timeLabel(iso: string): string {
   const date = new Date(iso);
   const today = new Date();
@@ -205,7 +216,7 @@ function Workspace({ client, session }: { client: SupabaseClient; session: Sessi
       }
 
       const ids = rows.map((row) => row.conversation_id);
-      const [membersResult, messagesResult] = await Promise.all([
+      const [membersResult, messagesResult, countsResult] = await Promise.all([
         client
           .from('conversation_members')
           .select('conversation_id, user_id, role, profiles(id, username, display_name, avatar_url)')
@@ -216,9 +227,16 @@ function Workspace({ client, session }: { client: SupabaseClient; session: Sessi
           .in('conversation_id', ids)
           .order('created_at', { ascending: false })
           .limit(300),
+        client.rpc('unread_counts'),
       ]);
       if (membersResult.error) throw membersResult.error;
       if (messagesResult.error) throw messagesResult.error;
+      if (countsResult.error) throw countsResult.error;
+
+      const unreadByConversation = new Map<string, number>();
+      for (const row of (countsResult.data ?? []) as UnreadCountRow[]) {
+        unreadByConversation.set(row.conversation_id, Number(row.unread_count) || 0);
+      }
 
       const membersByConversation = new Map<string, Member[]>();
       for (const row of (membersResult.data ?? []) as unknown as MemberRow[]) {
@@ -238,6 +256,9 @@ function Workspace({ client, session }: { client: SupabaseClient; session: Sessi
         const members = membersByConversation.get(row.conversation_id) ?? [];
         const other = members.find((member) => member.id !== userId);
         const lastMessage = lastByConversation.get(row.conversation_id) ?? null;
+        // The open chat marks itself read; never show it as unread.
+        const unreadCount =
+          row.conversation_id === activeRef.current ? 0 : unreadByConversation.get(row.conversation_id) ?? 0;
         return {
           id: row.conversation_id,
           kind: row.conversations.kind,
@@ -246,10 +267,7 @@ function Workspace({ client, session }: { client: SupabaseClient; session: Sessi
           members,
           lastMessage,
           lastReadAt: row.last_read_at,
-          unread:
-            Boolean(lastMessage) &&
-            lastMessage!.sender_id !== userId &&
-            new Date(lastMessage!.created_at).getTime() > new Date(row.last_read_at).getTime(),
+          unreadCount,
         };
       });
 
@@ -281,10 +299,11 @@ function Workspace({ client, session }: { client: SupabaseClient; session: Sessi
           }
           const next = [...previous];
           const conversation = next[index];
+          const incoming = row.sender_id !== userId && row.conversation_id !== activeRef.current;
           next[index] = {
             ...conversation,
             lastMessage: row,
-            unread: row.sender_id !== userId && row.conversation_id !== activeRef.current,
+            unreadCount: incoming ? conversation.unreadCount + 1 : conversation.unreadCount,
           };
           return next.sort(byRecency);
         });
@@ -324,7 +343,7 @@ function Workspace({ client, session }: { client: SupabaseClient; session: Sessi
     void client.rpc('mark_read', { p_conversation: activeId });
     setConversations((previous) =>
       previous.map((item) =>
-        item.id === activeId ? { ...item, unread: false, lastReadAt: new Date().toISOString() } : item,
+        item.id === activeId ? { ...item, unreadCount: 0, lastReadAt: new Date().toISOString() } : item,
       ),
     );
 
@@ -377,6 +396,19 @@ function Workspace({ client, session }: { client: SupabaseClient; session: Sessi
     () => conversations.find((item) => item.id === activeId) ?? null,
     [conversations, activeId],
   );
+
+  const unreadTotal = useMemo(
+    () => conversations.reduce((sum, conversation) => sum + conversation.unreadCount, 0),
+    [conversations],
+  );
+
+  /* Keep the tab title in sync so a new message is visible from any tab. */
+  useEffect(() => {
+    document.title = unreadTitle(unreadTotal);
+    return () => {
+      document.title = BASE_TITLE;
+    };
+  }, [unreadTotal]);
   const membersById = useMemo(() => {
     const map = new Map<string, Member>();
     active?.members.forEach((member) => map.set(member.id, member));
@@ -386,7 +418,7 @@ function Workspace({ client, session }: { client: SupabaseClient; session: Sessi
   const openConversation = (id: string) => {
     setActiveId(id);
     setConversations((previous) =>
-      previous.map((item) => (item.id === id ? { ...item, unread: false } : item)),
+      previous.map((item) => (item.id === id ? { ...item, unreadCount: 0 } : item)),
     );
     sfx.click();
   };
@@ -534,7 +566,14 @@ function Workspace({ client, session }: { client: SupabaseClient; session: Sessi
                         : 'Noch keine Nachricht'}
                     </span>
                   </span>
-                  {conversation.unread ? <span className="chat-dot" aria-label="ungelesen" /> : null}
+                  {conversation.unreadCount > 0 ? (
+                    <span
+                      className="chat-unread-badge"
+                      aria-label={`${conversation.unreadCount} ungelesene Nachrichten`}
+                    >
+                      {conversation.unreadCount > 99 ? '99+' : conversation.unreadCount}
+                    </span>
+                  ) : null}
                 </button>
               );
             })}

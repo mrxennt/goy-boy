@@ -28,7 +28,7 @@ export type Conversation = {
   members: Member[];
   lastMessage: MessageRow | null;
   lastReadAt: string;
-  unread: boolean;
+  unreadCount: number;
 };
 
 export const REPORT_REASONS = [

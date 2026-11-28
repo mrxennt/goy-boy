@@ -152,6 +152,7 @@ function Workspace({ client, session }: { client: SupabaseClient; session: Sessi
   const [replyTo, setReplyTo] = useState<MessageRow | null>(null);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editDraft, setEditDraft] = useState('');
+  const [menuFor, setMenuFor] = useState<string | null>(null);
   const [reactions, setReactions] = useState<ReactionRow[]>([]);
   const [pinned, setPinned] = useState<MessageRow | null>(null);
   const [polls, setPolls] = useState<Poll[]>([]);
@@ -1077,7 +1078,17 @@ function Workspace({ client, session }: { client: SupabaseClient; session: Sessi
                       </div>
 
                       {!message.deleted_at && editingId !== message.id ? (
-                        <div className="chat-msg-tools">
+                        <>
+                          <button
+                            type="button"
+                            className="chat-tool chat-msg-more"
+                            aria-label="Nachrichtenaktionen"
+                            aria-expanded={menuFor === message.id}
+                            onClick={() => setMenuFor((current) => (current === message.id ? null : message.id))}
+                          >
+                            ⋯
+                          </button>
+                          <div className={`chat-msg-tools ${menuFor === message.id ? 'is-open' : ''}`}>
                           {QUICK_EMOJI.map((emoji) => (
                             <button
                               key={emoji}
@@ -1126,7 +1137,8 @@ function Workspace({ client, session }: { client: SupabaseClient; session: Sessi
                               ⚑
                             </button>
                           ) : null}
-                        </div>
+                          </div>
+                        </>
                       ) : null}
                     </article>
                   );

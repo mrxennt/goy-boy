@@ -1120,3 +1120,53 @@
     padding: 10px 12px;
   }
 }
+
+/* Compact message actions: a small toggle instead of a permanent toolbar. */
+
+.chat-msg-more {
+  display: none;
+  align-self: center;
+  font-size: 17px;
+  line-height: 1;
+  padding: 2px 6px;
+}
+
+.chat-msg-tools.is-open {
+  opacity: 1;
+}
+
+@media (max-width: 880px) {
+  /* The marketing headline costs the composer its bottom edge on tablets. */
+  .chat-head {
+    display: none;
+  }
+
+  .chat-shell {
+    height: calc(100dvh - 108px);
+    min-height: 380px;
+  }
+
+  .chat-msg-tools {
+    display: none;
+    opacity: 1;
+    max-width: none;
+  }
+
+  .chat-msg.is-open .chat-msg-tools {
+    display: flex;
+  }
+
+  .chat-msg-more {
+    display: inline-flex;
+  }
+
+  .chat-msg.is-open .chat-msg-more {
+    color: var(--violet-soft);
+  }
+}
+
+@media (max-width: 560px) {
+  .chat-shell {
+    height: calc(100dvh - 96px);
+  }
+}

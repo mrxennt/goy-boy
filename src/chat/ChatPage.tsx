@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { Session, SupabaseClient } from '@supabase/supabase-js';
 import { supabase, supabaseConfigured } from '../lib/supabase';
+import { Link } from '../lib/router';
 import { AuthPanel } from './AuthPanel';
 import { sfx } from '../lib/sound';
 import { pushToast } from '../lib/toast';
@@ -151,6 +152,7 @@ function Workspace({ client, session }: { client: SupabaseClient; session: Sessi
   const [dialog, setDialog] = useState<null | 'dm' | 'group' | 'profile'>(null);
   const [reportTarget, setReportTarget] = useState<MessageRow | null>(null);
   const [typing, setTyping] = useState<string | null>(null);
+  const [isAdmin, setIsAdmin] = useState(false);
 
   const activeRef = useRef<string | null>(null);
   activeRef.current = activeId;
@@ -183,7 +185,8 @@ function Workspace({ client, session }: { client: SupabaseClient; session: Sessi
 
   useEffect(() => {
     void loadProfile();
-  }, [loadProfile]);
+    void client.rpc('is_admin_user').then(({ data }) => setIsAdmin(Boolean(data)));
+  }, [loadProfile, client]);
 
   const loadConversations = useCallback(async () => {
     setLoading(true);
@@ -539,9 +542,16 @@ function Workspace({ client, session }: { client: SupabaseClient; session: Sessi
 
           <div className="chat-sidebar-foot">
             <span className="muted tiny">{profile ? `@${profile.username}` : '…'}</span>
-            <button type="button" className="chat-link" onClick={() => void signOut()}>
-              Abmelden
-            </button>
+            <span className="chat-foot-links">
+              {isAdmin ? (
+                <Link to="/admin" className="chat-link">
+                  Admin
+                </Link>
+              ) : null}
+              <button type="button" className="chat-link" onClick={() => void signOut()}>
+                Abmelden
+              </button>
+            </span>
           </div>
         </aside>
 

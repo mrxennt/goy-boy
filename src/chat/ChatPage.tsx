@@ -538,7 +538,7 @@ function Workspace({ client, session }: { client: SupabaseClient; session: Sessi
           </div>
 
           <div className="chat-sidebar-foot">
-            <span className="muted tiny">{profile ? `@{profile.username}` : '…'}</span>
+            <span className="muted tiny">{profile ? `@${profile.username}` : '…'}</span>
             <button type="button" className="chat-link" onClick={() => void signOut()}>
               Abmelden
             </button>

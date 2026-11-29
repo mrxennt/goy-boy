@@ -53,10 +53,28 @@ function nameOf(profiles: ProfileJoin): string {
   return (profile?.display_name ?? '').trim() || profile?.username || 'Unbekannt';
 }
 
+/** Only these errors mean the stored session is dead, not just an offline device. */
+function sessionRejected(error: unknown): boolean {
+  const status = (error as { status?: number } | null)?.status;
+  return status === 400 || status === 401 || status === 403;
+}
+
+/**
+ * A stored session is not proof of a login: an expired token stays in local
+ * storage and every write would fail with 401. So ask the auth server as well.
+ * Only a rejection by the server logs the player out logically; an unreachable
+ * network keeps a session that may still be valid.
+ */
 async function signedInUserId(): Promise<string | null> {
   if (!supabase) return null;
-  const { data } = await supabase.auth.getSession();
-  return data.session?.user.id ?? null;
+  const db = supabase;
+  const { data: sessionData } = await db.auth.getSession();
+  const session = sessionData.session;
+  if (!session) return null;
+  const { data, error } = await db.auth.getUser();
+  if (data.user) return data.user.id;
+  if (sessionRejected(error)) return null;
+  return session.user.id;
 }
 
 /** Fire-and-forget: a missing session or flaky network must never break a game. */
@@ -167,9 +185,27 @@ export async function currentUserId(): Promise<string | null> {
 export function watchSession(onChange: (userId: string | null) => void): () => void {
   if (!supabase) return () => undefined;
   const db = supabase;
-  void db.auth.getSession().then(({ data }) => onChange(data.session?.user.id ?? null));
-  const { data } = db.auth.onAuthStateChange(() => {
-    void db.auth.getSession().then(({ data: next }) => onChange(next.session?.user.id ?? null));
-  });
-  return () => data.subscription.unsubscribe();
+  let alive = true;
+
+  /* Re-checked on every auth event and whenever the tab comes back, because a
+     session can expire while the page stays open. */
+  const check = () => {
+    void signedInUserId().then((userId) => {
+      if (alive) onChange(userId);
+    });
+  };
+
+  check();
+  const { data } = db.auth.onAuthStateChange(() => check());
+  const onVisible = () => {
+    if (document.visibilityState === 'visible') check();
+  };
+  window.addEventListener('focus', check);
+  document.addEventListener('visibilitychange', onVisible);
+  return () => {
+    alive = false;
+    data.subscription.unsubscribe();
+    window.removeEventListener('focus', check);
+    document.removeEventListener('visibilitychange', onVisible);
+  };
 }

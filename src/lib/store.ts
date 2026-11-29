@@ -22,6 +22,13 @@ export type DailyState = {
   results: Record<string, number>;
 };
 
+/**
+ * Who the local profile belongs to. `owner` is the chat account whose progress
+ * this device currently holds; `resetAt` is the moment progress was reset, so
+ * an old server copy never resurrects it.
+ */
+export type SyncState = { owner: string | null; resetAt: number };
+
 export type State = {
   profile: Profile;
   favorites: string[];
@@ -34,6 +41,7 @@ export type State = {
   /** Last chosen difficulty per game, e.g. `{ chess: 'hard' }`. */
   difficulties: Record<string, string>;
   daily: DailyState;
+  sync: SyncState;
 };
 
 export const AVATARS = ['👾', '🐍', '🦊', '🐉', '🤖', '👻', '🦄', '🦉', '🐺', '🥷', '🧙', '🚀'];
@@ -54,6 +62,7 @@ const DEFAULT_STATE: State = {
   settings: { sfx: true, music: false, volume: 0.5, effects: prefersReducedMotion() ? 'reduced' : 'full' },
   difficulties: {},
   daily: { streak: 0, lastDate: null, results: {} },
+  sync: { owner: null, resetAt: 0 },
 };
 
 export type Achievement = {
@@ -352,6 +361,12 @@ function sanitize(raw: unknown): State {
       results,
     };
   }
+  if (data.sync && typeof data.sync === 'object') {
+    base.sync = {
+      owner: typeof data.sync.owner === 'string' ? data.sync.owner : null,
+      resetAt: Math.max(0, Number(data.sync.resetAt) || 0),
+    };
+  }
   return base;
 }
 
@@ -408,6 +423,21 @@ export function adoptState(next: State) {
   persist();
   emit();
   configureSound(state.settings);
+}
+
+/**
+ * A shared device after sign-out: the next person starts with a clean, unowned
+ * profile, so their play can never be filed under the account before them.
+ * Display settings stay, because they belong to the device.
+ */
+export function resetToAnonymous() {
+  const settings = state.settings;
+  const next = sanitize(null);
+  next.settings = settings;
+  state = next;
+  persist();
+  emit();
+  configureSound(settings);
 }
 
 function applyAchievements(next: State): State {
@@ -529,10 +559,16 @@ export function recordScore(id: string, score: number): { isRecord: boolean; pre
 }
 
 export function resetProgress() {
-  state = sanitize(null);
+  /* The account keeps ownership; the timestamp makes the reset win over the
+     older copy on the server instead of being merged back in. */
+  const { settings, sync } = state;
+  const next = sanitize(null);
+  next.settings = settings;
+  next.sync = { owner: sync.owner, resetAt: Date.now() };
+  state = next;
   persist();
   emit();
-  configureSound(state.settings);
+  configureSound(settings);
   pushToast({ kind: 'info', title: 'Fortschritt zurückgesetzt', body: 'Profil, Rekorde und Erfolge sind neu.', icon: '♻️' });
 }
 

@@ -101,16 +101,21 @@ function clearDeadSession(db: NonNullable<typeof supabase>) {
 const OUTBOX_KEY = 'goyboy.outbox.v1';
 const OUTBOX_LIMIT = 120;
 
-type OutboxItem =
-  | { kind: 'best'; gameId: string; score: number; at: number }
-  | { kind: 'daily'; gameId: string; day: string; score: number; at: number }
-  | { kind: 'report'; gameId: string; label: string; day: string; score: number; at: number };
+/* Every queued score names the account it belongs to, so a shared device can
+   never push a pending value into the next person's account. */
+type OutboxItem = (
+  | { kind: 'best'; gameId: string; score: number }
+  | { kind: 'daily'; gameId: string; day: string; score: number }
+  | { kind: 'report'; gameId: string; label: string; day: string; score: number }
+) & { userId: string; at: number };
 
 function readOutbox(): OutboxItem[] {
   try {
     const raw = localStorage.getItem(OUTBOX_KEY);
     const parsed = raw ? (JSON.parse(raw) as unknown) : [];
-    return Array.isArray(parsed) ? (parsed as OutboxItem[]).filter((item) => item && typeof item.kind === 'string') : [];
+    return Array.isArray(parsed)
+      ? (parsed as OutboxItem[]).filter((item) => item && typeof item.kind === 'string' && typeof item.userId === 'string')
+      : [];
   } catch {
     return [];
   }
@@ -128,6 +133,7 @@ function enqueue(item: OutboxItem) {
   const items = readOutbox().filter(
     (queued) =>
       !(
+        queued.userId === item.userId &&
         queued.kind === item.kind &&
         queued.gameId === item.gameId &&
         ('day' in item ? ('day' in queued ? queued.day === item.day : false) : true)
@@ -189,8 +195,10 @@ export async function flushOutbox() {
     if (!userId) return;
     const remaining: OutboxItem[] = [];
     for (const item of items) {
-      const outcome = await send(item, userId);
-      if (outcome === 'retry') remaining.push(item);
+      /* Values of another account wait for that account, they are not sent
+         under the current one and not thrown away either. */
+      if (item.userId !== userId) remaining.push(item);
+      else if ((await send(item, userId)) === 'retry') remaining.push(item);
     }
     writeOutbox(remaining);
   } finally {
@@ -198,23 +206,24 @@ export async function flushOutbox() {
   }
 }
 
-function queueOrSend(item: OutboxItem) {
+function queueOrSend(build: (userId: string) => OutboxItem) {
   if (!supabase) return;
-  if (typeof navigator !== 'undefined' && !navigator.onLine) {
-    enqueue(item);
-    return;
-  }
   void (async () => {
+    /* Anonymous rounds stay on the device: without a stored session there is
+       nobody to file the score under, and it must not upload later. */
+    const { data } = await supabase!.auth.getSession();
+    if (!data.session) return;
     const userId = await signedInUserId();
-    if (!userId) {
-      /* No account yet: keep it, it may be sent after signing in. */
+    if (!userId) return;
+    const item = build(userId);
+    if (typeof navigator !== 'undefined' && !navigator.onLine) {
       enqueue(item);
       return;
     }
     const outcome = await send(item, userId);
     if (outcome === 'retry') enqueue(item);
     else void flushOutbox();
-  })().catch(() => enqueue(item));
+  })().catch(() => undefined);
 }
 
 if (typeof window !== 'undefined') {
@@ -230,20 +239,20 @@ if (typeof window !== 'undefined') {
 export function pushBest(gameId: string, score: number) {
   const value = Math.round(score);
   if (!supabase || value <= 0) return;
-  queueOrSend({ kind: 'best', gameId, score: value, at: Date.now() });
+  queueOrSend((userId) => ({ kind: 'best', userId, gameId, score: value, at: Date.now() }));
 }
 
 export function pushDailyScore(gameId: string, day: string, score: number) {
   const value = Math.round(score);
   if (!supabase || value < 0) return;
-  queueOrSend({ kind: 'daily', gameId, day, score: value, at: Date.now() });
+  queueOrSend((userId) => ({ kind: 'daily', userId, gameId, day, score: value, at: Date.now() }));
 }
 
 /** One line per player and day in the class feed. */
 export function postDailyReport(gameId: string, label: string, day: string, score: number) {
   const value = Math.round(score);
   if (!supabase || value <= 0) return;
-  queueOrSend({ kind: 'report', gameId, label, day, score: value, at: Date.now() });
+  queueOrSend((userId) => ({ kind: 'report', userId, gameId, label, day, score: value, at: Date.now() }));
 }
 
 /* -------------------------------------------------------------------- reads */

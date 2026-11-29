@@ -1,14 +1,17 @@
 import { supabase } from './supabase';
 import { watchSession } from './leaderboard';
-import { adoptState, exportState, subscribeState, type State } from './store';
+import { adoptState, exportState, resetToAnonymous, subscribeState } from './store';
+import { accountState, mergeStates } from './sync-merge';
 
 /**
  * Account sync: the whole local profile (records, XP, achievements, streak)
  * lives in `player_saves` once a chat account is signed in, so a new phone or
  * a cleared browser no longer means starting over.
  *
- * Merging never lowers a value: the higher score, the longer streak and the
- * union of achievements win. Settings and the avatar stay device-local.
+ * Ownership decides what may travel: a local profile belongs to exactly one
+ * account (`sync.owner`). Anonymous play, or the progress of whoever used this
+ * iPad last, is never merged into the account that signs in next. The merge
+ * rules themselves live in `sync-merge.ts`.
  */
 
 let started = false;
@@ -17,63 +20,13 @@ let pushTimer: number | undefined;
 let lastSent = '';
 let pulling = false;
 
-function num(value: unknown, fallback = 0): number {
-  const parsed = Number(value);
-  return Number.isFinite(parsed) ? parsed : fallback;
-}
-
-function mergeStates(local: State, remoteRaw: unknown): State {
-  const remote = (remoteRaw ?? {}) as Partial<State>;
-  const remoteRecords = (remote.records ?? {}) as State['records'];
-  const records: State['records'] = { ...local.records };
-
-  for (const [id, rec] of Object.entries(remoteRecords)) {
-    if (!rec || typeof rec !== 'object') continue;
-    const mine = records[id];
-    records[id] = {
-      plays: Math.max(mine?.plays ?? 0, num(rec.plays)),
-      best: Math.max(mine?.best ?? 0, num(rec.best)),
-      lastPlayed: Math.max(mine?.lastPlayed ?? 0, num(rec.lastPlayed)),
-      ms: Math.max(mine?.ms ?? 0, num(rec.ms)),
-    };
-  }
-
-  const history = [...local.history, ...(Array.isArray(remote.history) ? remote.history : [])]
-    .filter((entry) => entry && typeof entry.id === 'string')
-    .map((entry) => ({ id: entry.id, at: num(entry.at), score: num(entry.score) }))
-    .sort((a, b) => b.at - a.at)
-    .filter((entry, index, list) => list.findIndex((other) => other.id === entry.id && other.at === entry.at) === index)
-    .slice(0, 60);
-
-  const remoteDaily = (remote.daily ?? {}) as Partial<State['daily']>;
-  const dailyResults: Record<string, number> = { ...local.daily.results };
-  for (const [key, value] of Object.entries(remoteDaily.results ?? {})) {
-    dailyResults[key] = Math.max(dailyResults[key] ?? 0, num(value));
-  }
-
-  return {
-    ...local,
-    records,
-    played: [...new Set([...local.played, ...(Array.isArray(remote.played) ? remote.played.filter((id) => typeof id === 'string') : [])])],
-    favorites: [...new Set([...local.favorites, ...(Array.isArray(remote.favorites) ? remote.favorites.filter((id) => typeof id === 'string') : [])])],
-    history,
-    xp: Math.max(local.xp, num(remote.xp)),
-    achievements: [...new Set([...local.achievements, ...(Array.isArray(remote.achievements) ? remote.achievements.filter((id) => typeof id === 'string') : [])])],
-    difficulties: { ...(remote.difficulties ?? {}), ...local.difficulties },
-    daily: {
-      streak: Math.max(local.daily.streak, num(remoteDaily.streak)),
-      lastDate:
-        typeof remoteDaily.lastDate === 'string' && remoteDaily.lastDate > (local.daily.lastDate ?? '')
-          ? remoteDaily.lastDate
-          : local.daily.lastDate,
-      results: dailyResults,
-    },
-  };
-}
-
 async function pushNow() {
   if (!userId || !supabase) return;
-  const data = exportState() as unknown as Record<string, unknown>;
+  const state = exportState();
+  /* Only the owning account may upload: an anonymous profile or one left by the
+     previous person on this device must never end up in someone's save. */
+  if (state.sync.owner !== userId) return;
+  const data = state as unknown as Record<string, unknown>;
   const serialized = JSON.stringify(data);
   if (serialized === lastSent) return;
   const { error } = await supabase.rpc('save_player_state', { p_data: data });
@@ -89,12 +42,29 @@ function schedulePush() {
 async function pullAndMerge() {
   if (!supabase || !userId || pulling) return;
   pulling = true;
+  const account = userId;
   try {
     const { data, error } = await supabase.rpc('load_player_state');
-    if (!error) {
-      const row = ((data ?? []) as { data?: unknown }[])[0];
-      adoptState(mergeStates(exportState(), row?.data));
+    const row = error ? undefined : ((data ?? []) as { data?: unknown }[])[0];
+    const remote = row?.data;
+    const local = exportState();
+
+    if (local.sync.owner === account) {
+      adoptState(mergeStates(local, remote, account));
+    } else {
+      /* First sign-in here, or someone else used this device before: start from
+         the account's own save and leave the anonymous progress behind (kept as
+         a local backup, never uploaded). */
+      if (!local.sync.owner) {
+        try {
+          localStorage.setItem('goyboy.profile.anon-backup.v1', JSON.stringify(local));
+        } catch {
+          /* storage blocked – nothing to rescue */
+        }
+      }
+      adoptState(accountState(local, remote, account));
     }
+
     /* Everyone with an account belongs to the class feed, so the daily lines
        are visible even to people who never posted one. */
     await supabase.rpc('ensure_class_feed');
@@ -110,7 +80,14 @@ export function startAccountSync(): () => void {
 
   const stopSession = watchSession((id) => {
     userId = id;
-    if (id) void pullAndMerge();
+    if (id) {
+      void pullAndMerge();
+      return;
+    }
+    /* Signed out: the held profile belongs to that account, so it leaves the
+       device. The next person here gets a clean, unowned profile. */
+    lastSent = '';
+    if (exportState().sync.owner) resetToAnonymous();
   });
   const stopStore = subscribeState(() => schedulePush());
   const onOnline = () => {
@@ -119,7 +96,17 @@ export function startAccountSync(): () => void {
       schedulePush();
     }
   };
+  /* A removal or reset made a moment before closing the tab must still reach
+     the account, otherwise the old copy comes back on the next login. */
+  const flushSave = () => {
+    if (userId) void pushNow();
+  };
+  const onHidden = () => {
+    if (document.visibilityState === 'hidden') flushSave();
+  };
   window.addEventListener('online', onOnline);
+  window.addEventListener('pagehide', flushSave);
+  document.addEventListener('visibilitychange', onHidden);
 
   return () => {
     started = false;
@@ -127,5 +114,7 @@ export function startAccountSync(): () => void {
     stopSession();
     stopStore();
     window.removeEventListener('online', onOnline);
+    window.removeEventListener('pagehide', flushSave);
+    document.removeEventListener('visibilitychange', onHidden);
   };
 }

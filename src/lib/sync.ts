@@ -2,6 +2,7 @@ import { supabase } from './supabase';
 import { watchSession } from './leaderboard';
 import { adoptState, exportState, resetToAnonymous, subscribeState } from './store';
 import { accountState, mergeStates } from './sync-merge';
+import { takeExplicitSignOut } from './session';
 
 /**
  * Account sync: the whole local profile (records, XP, achievements, streak)
@@ -84,10 +85,12 @@ export function startAccountSync(): () => void {
       void pullAndMerge();
       return;
     }
-    /* Signed out: the held profile belongs to that account, so it leaves the
-       device. The next person here gets a clean, unowned profile. */
     lastSent = '';
-    if (exportState().sync.owner) resetToAnonymous();
+    /* Only an actual sign-out clears the device: the next person here gets a
+       clean, unowned profile. An expired session keeps the held profile, so
+       offline play continues with the same progress until the next login –
+       nothing is uploaded, because uploading needs an owning session. */
+    if (takeExplicitSignOut() && exportState().sync.owner) resetToAnonymous();
   });
   const stopStore = subscribeState(() => schedulePush());
   const onOnline = () => {

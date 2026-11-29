@@ -18,6 +18,7 @@ import {
 } from './types';
 import { InviteDialog, NewChatDialog, PollDialog, ProfileDialog, ReportDialog } from './dialogs';
 import { CHAT_NOTIFY_KEY, announceUnreadChange, chatNotifyEnabled } from './unreadBus';
+import { clearExplicitSignOut, markExplicitSignOut } from '../lib/session';
 import './chat.css';
 
 type MemberRow = {
@@ -767,7 +768,19 @@ function Workspace({ client, session }: { client: SupabaseClient; session: Sessi
   };
 
   const signOut = async () => {
-    await client.auth.signOut();
+    /* Recorded first: this is the one case that may clear the local profile. */
+    markExplicitSignOut();
+    const { error } = await client.auth.signOut();
+    if (error) {
+      /* If the local session is already gone, the sign-out still happened: keep
+         the marker so the profile on this device is cleared after all. */
+      const { data } = await client.auth.getSession();
+      if (data.session) {
+        clearExplicitSignOut();
+        toast('Abmelden fehlgeschlagen', friendlyError(error.message));
+        return;
+      }
+    }
     setConversations([]);
     setMessages([]);
     document.title = BASE_TITLE;

@@ -6,7 +6,7 @@ import react from '@vitejs/plugin-react';
  * dedicated hostname. Vite 5.4 rejects unknown Host headers, so the exact
  * preview host is allowed here — never a wildcard.
  */
-const PREVIEW_HOSTS = ['1dxd9z0u0h-3000.agent37.app', 'localhost', '127.0.0.1'];
+const PREVIEW_HOSTS = ['7tb8uye3d0-3000.agent37.app', 'localhost', '127.0.0.1'];
 
 /** GitHub Pages serves this project from https://mrxennt.github.io/goy-boy/ */
 const PAGES_BASE = '/goy-boy/';

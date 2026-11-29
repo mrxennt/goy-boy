@@ -6,6 +6,7 @@ import { Toasts } from './Toasts';
 import { sfx } from '../lib/sound';
 import { supabase } from '../lib/supabase';
 import { CHAT_NOTIFY_KEY, UNREAD_EVENT, chatNotifyEnabled } from '../chat/unreadBus';
+import { startAccountSync } from '../lib/sync';
 
 const NAV_ITEMS = [
   { to: '/', label: 'Home' },
@@ -28,6 +29,9 @@ export function Layout({ children }: { children: ReactNode }) {
   const [unreadTotal, setUnreadTotal] = useState(0);
   const mutedRef = useRef(new Map<string, number>());
   const userIdRef = useRef<string | null>(null);
+
+  /* Progress follows the chat account, so a new phone is not a new start. */
+  useEffect(() => startAccountSync(), []);
   const routeRef = useRef(route.path);
   routeRef.current = route.path;
 

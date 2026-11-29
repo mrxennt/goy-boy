@@ -16,3 +16,15 @@ export const supabase: SupabaseClient | null =
         },
       })
     : null;
+
+/**
+ * Read-only client for public lists (leaderboards, duels, the class feed of
+ * running games). It never carries the stored session, so an expired token
+ * cannot turn a public list into a 401.
+ */
+export const supabasePublic: SupabaseClient | null =
+  url && anonKey
+    ? createClient(url, anonKey, {
+        auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
+      })
+    : null;

@@ -11,10 +11,16 @@ import { ChatPage } from './chat/ChatPage';
 import { AdminPage } from './chat/AdminPage';
 import { Season } from './pages/Season';
 import { Leaderboard } from './pages/Leaderboard';
+import { HallOfFame } from './pages/HallOfFame';
+import { Beamer } from './pages/Beamer';
+import { DuelPage } from './pages/Duel';
 
 export function App() {
   const route = useRoute();
   let page: ReactNode;
+
+  /* The projector view is one screen without navigation. */
+  if (route.path === '/beamer') return <Beamer />;
 
   if (route.path === '/') page = <Home />;
   else if (route.path === '/games') page = <Library mode="all" />;
@@ -27,6 +33,8 @@ export function App() {
   else if (route.path === '/admin') page = <AdminPage />;
   else if (route.path === '/season') page = <Season />;
   else if (route.path === '/leaderboard') page = <Leaderboard />;
+  else if (route.path === '/hall-of-fame') page = <HallOfFame />;
+  else if (route.path.startsWith('/duell/')) page = <DuelPage id={decodeURIComponent(route.path.slice(7))} />;
   else if (route.path.startsWith('/game/')) page = <Player id={decodeURIComponent(route.path.slice(6))} />;
   else
     page = (

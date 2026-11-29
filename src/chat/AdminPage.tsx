@@ -462,6 +462,24 @@ function UserActionsDialog({
             </div>
           </section>
 
+          <section className="admin-action-group">
+            <h3>Rangliste</h3>
+            <div className="admin-row">
+              <button
+                type="button"
+                className="btn btn-outline btn-sm"
+                disabled={busy || localBusy}
+                onClick={() => {
+                  if (!window.confirm(`Alle Ranglisten-Einträge von @${user.username} löschen?`)) return;
+                  void act(() => client.rpc('admin_clear_scores', { p_user: user.user_id }));
+                }}
+              >
+                Einträge löschen
+              </button>
+            </div>
+            <p className="muted tiny">Entfernt die Spiel- und Tageswerte dieses Kontos. Der lokale Fortschritt auf dem Gerät bleibt.</p>
+          </section>
+
           <section className="admin-action-group is-danger">
             <h3>Konto löschen</h3>
             <div className="admin-row">

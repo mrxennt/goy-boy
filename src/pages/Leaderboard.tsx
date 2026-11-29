@@ -5,10 +5,12 @@ import {
   EMPTY_BOARD,
   fetchDailyBoard,
   fetchGameBoard,
+  fetchPlayingNow,
   fetchSeasonBoard,
   seasonPoints,
   watchSession,
   type Board,
+  type PlayingNow,
   type SeasonEntry,
 } from '../lib/leaderboard';
 import { Link } from '../lib/router';
@@ -49,8 +51,25 @@ export function Leaderboard() {
     loading: true,
   });
   const [me, setMe] = useState<string | null>(null);
+  const [playing, setPlaying] = useState<PlayingNow[]>([]);
 
   useEffect(() => watchSession(setMe), []);
+
+  /* "Who is playing right now" – a four minute window, refreshed lazily. */
+  useEffect(() => {
+    let alive = true;
+    const load = () => {
+      void fetchPlayingNow().then((people) => {
+        if (alive) setPlaying(people);
+      });
+    };
+    load();
+    const timer = window.setInterval(load, 60000);
+    return () => {
+      alive = false;
+      window.clearInterval(timer);
+    };
+  }, []);
 
   useEffect(() => {
     let alive = true;
@@ -88,6 +107,22 @@ export function Leaderboard() {
           Tages-Challenge abgeschlossen wird; anonyme Runden bleiben auf dem Gerät.
         </p>
       </header>
+
+      {playing.length ? (
+        <p className="lb-playing">
+          <span className="lb-live" aria-hidden />
+          {playing.map((person) => `${person.name} (${GAMES.find((game) => game.id === person.gameId)?.name ?? person.gameId})`).join(' · ')}
+        </p>
+      ) : null}
+
+      <div className="lb-links">
+        <Link to="/hall-of-fame" className="btn btn-ghost btn-sm">
+          🏆 Hall of Fame
+        </Link>
+        <Link to="/beamer" className="btn btn-ghost btn-sm">
+          📺 Beamer-Ansicht
+        </Link>
+      </div>
 
       <section className="section panel lb-panel">
         <div className="section-head lb-head">
@@ -173,8 +208,8 @@ export function Leaderboard() {
       <p className="muted tiny lb-footnote">
         {me ? (
           <>
-            Deine Rekorde erscheinen automatisch. Punkte werden nur mit Chat-Konto gespeichert (maximal ein Wert pro
-            Spiel bzw. Tag).{' '}
+            Deine Rekorde erscheinen automatisch, und dein Fortschritt folgt dem Chat-Konto auf jedes Gerät. Punkte werden
+            nur mit Konto gespeichert (maximal ein Wert pro Spiel bzw. Tag).{' '}
           </>
         ) : (
           <>

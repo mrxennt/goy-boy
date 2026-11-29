@@ -10,6 +10,8 @@ import { FavoriteButton } from '../components/FavoriteButton';
 import { GameCard } from '../components/GameCard';
 import { formatDuration, formatNumber } from '../lib/utils';
 import { sfx } from '../lib/sound';
+import { acceptDuel, createDuel, duelLink, fetchDuel } from '../lib/duels';
+import { currentUserId, rankForScore, setPlaying, type Placement } from '../lib/leaderboard';
 
 export function Player({ id }: { id: string }) {
   const game = getGame(id);
@@ -40,6 +42,13 @@ function GameView({ game }: { game: GameMeta }) {
   const stageRef = useRef<HTMLDivElement>(null);
   const [fullscreen, setFullscreen] = useState(false);
   const [savedRun, setSavedRun] = useState(() => !isDaily && session.status === 'idle' && hasRun(game.id));
+  const duelId = route.query.get('duel');
+  const [placement, setPlacement] = useState<Placement | null>(null);
+  const [duelNotice, setDuelNotice] = useState<string | null>(null);
+  const [duelResult, setDuelResult] = useState<{ me: number; rival: string; rivalScore: number } | null>(null);
+  const [duelBusy, setDuelBusy] = useState(false);
+  const finishedScore = session.result?.score ?? session.score;
+  const isOver = session.status === 'over';
 
   useEffect(() => subscribeRuns(() => setSavedRun(false)), []);
 
@@ -57,6 +66,85 @@ function GameView({ game }: { game: GameMeta }) {
   };
 
   const GameComponent = useMemo(() => lazy(gameLoaders[game.id]), [game.id]);
+
+  /* "Playing now" for the class: a heartbeat while a round runs. */
+  useEffect(() => {
+    if (session.status !== 'playing') {
+      setPlaying(null);
+      return;
+    }
+    setPlaying(game.id);
+    const timer = window.setInterval(() => setPlaying(game.id), 90000);
+    return () => {
+      window.clearInterval(timer);
+      setPlaying(null);
+    };
+  }, [session.status, game.id]);
+
+  /* Where the finished run lands on the board of the day / the game. */
+  useEffect(() => {
+    if (!isOver || !game.score || finishedScore <= 0) {
+      setPlacement(null);
+      return;
+    }
+    let alive = true;
+    void rankForScore(game.id, finishedScore, isDaily ? dateKey() : null).then((next) => {
+      if (alive) setPlacement(next);
+    });
+    return () => {
+      alive = false;
+    };
+  }, [isOver, game.id, game.score, finishedScore, isDaily]);
+
+  /* A duel link opened before the round claims the result when it ends. */
+  useEffect(() => {
+    if (!duelId || !isOver || finishedScore <= 0) return;
+    let alive = true;
+    void (async () => {
+      const me = await currentUserId();
+      const outcome = await acceptDuel(duelId, finishedScore, me);
+      if (!alive) return;
+      if (outcome === 'signed-out') {
+        setDuelNotice('Für das Duell-Ergebnis musst du im Chat angemeldet sein – der Lauf selbst zählt trotzdem lokal.');
+        return;
+      }
+      if (outcome === 'own') {
+        setDuelNotice('Das ist dein eigenes Duell – teile den Link mit jemandem aus der Klasse.');
+        return;
+      }
+      if (outcome === 'taken') {
+        setDuelNotice('Dieses Duell hat schon jemand angenommen.');
+        return;
+      }
+      if (outcome === 'error') {
+        setDuelNotice('Das Duell-Ergebnis konnte nicht gespeichert werden.');
+        return;
+      }
+      const { duel } = await fetchDuel(duelId);
+      if (alive && duel) setDuelResult({ me: finishedScore, rival: duel.challenger, rivalScore: duel.challengerScore });
+    })();
+    return () => {
+      alive = false;
+    };
+  }, [duelId, isOver, finishedScore]);
+
+  const shareDuel = async () => {
+    if (!game.score || finishedScore <= 0) return;
+    setDuelBusy(true);
+    const id = await createDuel(game.id, finishedScore);
+    setDuelBusy(false);
+    if (!id) {
+      setDuelNotice('Ein Duell braucht ein Chat-Konto. Melde dich im Chat an und spiele den Lauf erneut.');
+      return;
+    }
+    const link = duelLink(id);
+    try {
+      await navigator.clipboard.writeText(link);
+      setDuelNotice(`Duell-Link kopiert: ${link}`);
+    } catch {
+      setDuelNotice(`Duell-Link: ${link}`);
+    }
+  };
 
   useEffect(() => {
     const onChange = () => setFullscreen(Boolean(document.fullscreenElement));
@@ -158,6 +246,43 @@ function GameView({ game }: { game: GameMeta }) {
           <GameComponent session={session} game={game} />
         </Suspense>
       </div>
+
+      {isOver && game.score && finishedScore > 0 ? (
+        <div className="result-bar">
+          <div className="result-stat">
+            <span>{isDaily ? 'Heute' : 'Dieses Spiel'}</span>
+            <b>
+              {placement
+                ? `Platz ${placement.rank} von ${placement.total}`
+                : 'Platzierung wird geladen …'}
+            </b>
+            {placement?.ahead !== null && placement?.ahead !== undefined ? (
+              <small className="muted tiny">{placement.ahead} Punkte bis zur nächsten Person</small>
+            ) : null}
+          </div>
+          <div className="result-actions">
+            <Link to="/leaderboard" className="btn btn-ghost btn-sm">
+              Rangliste
+            </Link>
+            <button type="button" className="btn btn-outline btn-sm" disabled={duelBusy} onClick={() => void shareDuel()}>
+              ⚔️ Duell teilen
+            </button>
+          </div>
+        </div>
+      ) : null}
+
+      {duelResult ? (
+        <div className="duel-banner">
+          <span aria-hidden>⚔️</span>
+          <b>
+            Duell gegen {duelResult.rival}: du {formatNumber(duelResult.me)} – {formatNumber(duelResult.rivalScore)}
+          </b>
+          <span className="muted small">
+            {duelResult.me > duelResult.rivalScore ? 'Gewonnen – die Vorgabe ist geschlagen.' : 'Vorgabe noch nicht geschlagen.'}
+          </span>
+        </div>
+      ) : null}
+      {duelNotice ? <p className="muted small duel-notice">{duelNotice}</p> : null}
 
       <div className="player-info">
         <section className="panel player-about">

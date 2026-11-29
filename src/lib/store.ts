@@ -3,7 +3,7 @@ import { GAME_MAP, GAMES, type Category } from '../data/games';
 import { dateKey, shiftDay } from './daily';
 import { pushToast } from './toast';
 import { configureSound, sfx } from './sound';
-import { pushBest, pushDailyScore } from './leaderboard';
+import { postDailyReport, pushBest, pushDailyScore } from './leaderboard';
 
 const STORAGE_KEY = 'goyboy.profile.v1';
 const HISTORY_LIMIT = 60;
@@ -393,6 +393,23 @@ export function useAppState(): State {
   return useSyncExternalStore(subscribe, getState);
 }
 
+/** For the account sync: watch every change and read the whole profile. */
+export function subscribeState(cb: () => void): () => void {
+  return subscribe(cb);
+}
+
+export function exportState(): State {
+  return state;
+}
+
+/** Adopt a merged profile from the account without toasts or achievement noise. */
+export function adoptState(next: State) {
+  state = sanitize(next);
+  persist();
+  emit();
+  configureSound(state.settings);
+}
+
 function applyAchievements(next: State): State {
   let achievements = next.achievements;
   let xp = next.xp;
@@ -573,6 +590,7 @@ export function submitDaily(gameId: string, date: string, score: number) {
     },
   }));
   pushDailyScore(gameId, date, score);
+  postDailyReport(gameId, GAME_MAP[gameId]?.name ?? gameId, date, score);
 }
 
 /** Streak shown in the UI: a missed day resets it to zero. */

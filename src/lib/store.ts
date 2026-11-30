@@ -13,6 +13,7 @@ import {
   emptyCasinoStats,
   type CasinoStats,
 } from './casino';
+import { casinoBoost } from './casino-boost';
 
 const STORAGE_KEY = 'goyboy.profile.v1';
 const HISTORY_LIMIT = 60;
@@ -622,7 +623,8 @@ export function placeBet(stake: number): boolean {
 
 /** A payout is the total returned by the game, stake included. */
 export function awardCoins(amount: number): void {
-  const value = Math.max(0, Math.round(Number.isFinite(amount) ? amount : 0));
+  const boost = casinoBoost();
+  const value = Math.max(0, Math.round((Number.isFinite(amount) ? amount : 0) * boost));
   if (value <= 0) return;
   commit((s) => ({
     ...s,
@@ -662,6 +664,43 @@ export function claimBailout(): number {
   }));
   pushToast({ kind: 'info', title: `+${BAILOUT_COINS} Coins`, body: 'Notgroschen – weiter geht’s.', icon: '🪙' });
   return BAILOUT_COINS;
+}
+
+/* ----------------------------------------------------------- owner panel */
+
+/**
+ * The owner panel writes to the account in Supabase; when the target is this
+ * device's own account the same values are applied here, so the page shows the
+ * result without waiting for the next sync.
+ */
+export function applyOwnerChange(patch: {
+  coins?: number;
+  xp?: number;
+  best?: { gameId: string; score: number };
+  achievements?: string[];
+}): void {
+  commit((s) => {
+    const next: State = { ...s };
+    if (patch.coins !== undefined) {
+      next.coins = Math.min(10_000_000, Math.max(0, Math.round(patch.coins)));
+      next.coinsAt = Date.now();
+    }
+    if (patch.xp !== undefined) next.xp = Math.max(0, Math.round(patch.xp));
+    if (patch.best && GAME_MAP[patch.best.gameId]) {
+      const { gameId, score } = patch.best;
+      const value = Math.max(0, Math.round(score));
+      const rec = s.records[gameId] ?? { plays: 0, best: 0, lastPlayed: 0, ms: 0 };
+      next.records = {
+        ...s.records,
+        [gameId]: { ...rec, best: value, plays: Math.max(rec.plays, value > 0 ? 1 : 0), lastPlayed: Date.now() },
+      };
+      if (value > 0 && !s.played.includes(gameId)) next.played = [...s.played, gameId];
+    }
+    if (patch.achievements) {
+      next.achievements = patch.achievements.filter((id) => ACHIEVEMENTS.some((a) => a.id === id));
+    }
+    return next;
+  });
 }
 
 export function getBest(id: string): number {

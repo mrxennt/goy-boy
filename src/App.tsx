@@ -16,6 +16,7 @@ import { Beamer } from './pages/Beamer';
 import { DuelPage } from './pages/Duel';
 import { CasinoPage } from './casino/CasinoPage';
 import { CasinoGamePage } from './casino/CasinoGame';
+import { OwnerPage } from './owner/OwnerPage';
 
 export function App() {
   const route = useRoute();
@@ -33,6 +34,7 @@ export function App() {
   else if (route.path === '/achievements') page = <Achievements />;
   else if (route.path === '/chat') page = <ChatPage />;
   else if (route.path === '/admin') page = <AdminPage />;
+  else if (route.path === '/owner') page = <OwnerPage />;
   else if (route.path === '/season') page = <Season />;
   else if (route.path === '/leaderboard') page = <Leaderboard />;
   else if (route.path === '/hall-of-fame') page = <HallOfFame />;

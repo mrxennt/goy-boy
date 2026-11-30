@@ -7,6 +7,7 @@ import { sfx } from '../lib/sound';
 import { supabase } from '../lib/supabase';
 import { CHAT_NOTIFY_KEY, UNREAD_EVENT, chatNotifyEnabled } from '../chat/unreadBus';
 import { startAccountSync } from '../lib/sync';
+import { refreshCasinoBoost } from '../lib/casino-boost';
 import { formatNumber } from '../lib/utils';
 
 const NAV_ITEMS = [
@@ -34,6 +35,11 @@ export function Layout({ children }: { children: ReactNode }) {
 
   /* Progress follows the chat account, so a new phone is not a new start. */
   useEffect(() => startAccountSync(), []);
+
+  /* The owner can raise the casino payout; payouts read the cached value. */
+  useEffect(() => {
+    void refreshCasinoBoost();
+  }, []);
   const routeRef = useRef(route.path);
   routeRef.current = route.path;
 

@@ -164,6 +164,9 @@ function AdminApp({ client }: { client: SupabaseClient }) {
         <p className="muted small chat-head-note">
           {users.length} Konten · {openReports} offene Meldungen
         </p>
+        <Link to="/owner" className="btn btn-outline btn-sm">
+          Owner-Panel
+        </Link>
       </header>
 
       {error ? (

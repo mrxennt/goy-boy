@@ -14,7 +14,7 @@ import { GameRow } from '../components/GameRow';
 import { FavoriteButton } from '../components/FavoriteButton';
 import { Link, navigate } from '../lib/router';
 import { levelOf, useAppState } from '../lib/store';
-import { choice } from '../lib/utils';
+import { choice, formatNumber } from '../lib/utils';
 import { sfx } from '../lib/sound';
 
 export function Home() {
@@ -169,6 +169,23 @@ export function Home() {
       </section>
 
       <DailyCard />
+
+      <section className="casino-banner" aria-label="GOY Casino">
+        <div className="casino-banner-copy">
+          <span className="eyebrow">Neu · eigener Bereich mit Spielgeld</span>
+          <h2>🪙 GOY Casino</h2>
+          <p className="muted">
+            12 Casinospiele mit eigener Coins-Kasse – Roulette, Blackjack, Slots, Poker und zwei Duelle für zwei
+            Spieler an einem Gerät. Nur Spielgeld, keine echten Einsätze.
+          </p>
+        </div>
+        <div className="casino-banner-side">
+          <span className="casino-banner-wallet">🪙 {formatNumber(state.coins)} Coins</span>
+          <Link to="/casino" className="btn btn-primary">
+            Zum Casino
+          </Link>
+        </div>
+      </section>
 
       <section className="category-strip" aria-label="Kategorien">
         {CATEGORIES.map((category) => (

@@ -4,6 +4,15 @@ import { dateKey, shiftDay } from './daily';
 import { pushToast } from './toast';
 import { configureSound, sfx } from './sound';
 import { postDailyReport, pushBest, pushDailyScore } from './leaderboard';
+import {
+  BAILOUT_COINS,
+  DAILY_COINS,
+  MAX_BET,
+  MIN_BET,
+  START_COINS,
+  emptyCasinoStats,
+  type CasinoStats,
+} from './casino';
 
 const STORAGE_KEY = 'goyboy.profile.v1';
 const HISTORY_LIMIT = 60;
@@ -41,6 +50,11 @@ export type State = {
   /** Last chosen difficulty per game, e.g. `{ chess: 'hard' }`. */
   difficulties: Record<string, string>;
   daily: DailyState;
+  /** Casino play money, kept apart from XP and game scores. */
+  coins: number;
+  /** When the coins last changed, so an older account copy cannot undo a loss. */
+  coinsAt: number;
+  casino: CasinoStats;
   sync: SyncState;
 };
 
@@ -62,6 +76,9 @@ const DEFAULT_STATE: State = {
   settings: { sfx: true, music: false, volume: 0.5, effects: prefersReducedMotion() ? 'reduced' : 'full' },
   difficulties: {},
   daily: { streak: 0, lastDate: null, results: {} },
+  coins: START_COINS,
+  coinsAt: 0,
+  casino: emptyCasinoStats(),
   sync: { owner: null, resetAt: 0 },
 };
 
@@ -361,6 +378,21 @@ function sanitize(raw: unknown): State {
       results,
     };
   }
+  if (typeof data.coins === 'number' && Number.isFinite(data.coins)) {
+    base.coins = Math.min(10_000_000, Math.max(0, Math.round(data.coins)));
+  }
+  base.coinsAt = Math.max(0, Number(data.coinsAt) || 0);
+  if (data.casino && typeof data.casino === 'object') {
+    const casino = data.casino as Partial<CasinoStats>;
+    base.casino = {
+      lastBonus: typeof casino.lastBonus === 'string' ? casino.lastBonus : null,
+      lastBailout: typeof casino.lastBailout === 'string' ? casino.lastBailout : null,
+      wagered: Math.max(0, Math.round(Number(casino.wagered) || 0)),
+      won: Math.max(0, Math.round(Number(casino.won) || 0)),
+      biggestWin: Math.max(0, Math.round(Number(casino.biggestWin) || 0)),
+      rounds: Math.max(0, Math.round(Number(casino.rounds) || 0)),
+    };
+  }
   if (data.sync && typeof data.sync === 'object') {
     base.sync = {
       owner: typeof data.sync.owner === 'string' ? data.sync.owner : null,
@@ -570,6 +602,66 @@ export function resetProgress() {
   emit();
   configureSound(settings);
   pushToast({ kind: 'info', title: 'Fortschritt zurückgesetzt', body: 'Profil, Rekorde und Erfolge sind neu.', icon: '♻️' });
+}
+
+/* ------------------------------------------------------------------ casino */
+
+/** A bet leaves the wallet; returns false when the stake is invalid or too high. */
+export function placeBet(stake: number): boolean {
+  const value = Math.round(stake);
+  if (!Number.isFinite(value) || value < MIN_BET || value > MAX_BET) return false;
+  if (state.coins < value) return false;
+  commit((s) => ({
+    ...s,
+    coins: s.coins - value,
+    coinsAt: Date.now(),
+    casino: { ...s.casino, wagered: s.casino.wagered + value, rounds: s.casino.rounds + 1 },
+  }));
+  return true;
+}
+
+/** A payout is the total returned by the game, stake included. */
+export function awardCoins(amount: number): void {
+  const value = Math.max(0, Math.round(Number.isFinite(amount) ? amount : 0));
+  if (value <= 0) return;
+  commit((s) => ({
+    ...s,
+    coins: Math.min(10_000_000, s.coins + value),
+    coinsAt: Date.now(),
+    casino: {
+      ...s.casino,
+      won: s.casino.won + value,
+      biggestWin: Math.max(s.casino.biggestWin, value),
+    },
+  }));
+}
+
+/** One top-up per day, so a bad evening does not lock anyone out. */
+export function claimDailyCoins(): number {
+  const today = dateKey();
+  if (state.casino.lastBonus === today) return 0;
+  commit((s) => ({
+    ...s,
+    coins: s.coins + DAILY_COINS,
+    coinsAt: Date.now(),
+    casino: { ...s.casino, lastBonus: today },
+  }));
+  pushToast({ kind: 'info', title: `+${DAILY_COINS} Coins`, body: 'Tagesbonus fürs Casino.', icon: '🪙' });
+  return DAILY_COINS;
+}
+
+/** Extra chips when the wallet cannot cover even the smallest bet. */
+export function claimBailout(): number {
+  const today = dateKey();
+  if (state.coins >= MIN_BET || state.casino.lastBailout === today) return 0;
+  commit((s) => ({
+    ...s,
+    coins: s.coins + BAILOUT_COINS,
+    coinsAt: Date.now(),
+    casino: { ...s.casino, lastBailout: today },
+  }));
+  pushToast({ kind: 'info', title: `+${BAILOUT_COINS} Coins`, body: 'Notgroschen – weiter geht’s.', icon: '🪙' });
+  return BAILOUT_COINS;
 }
 
 export function getBest(id: string): number {

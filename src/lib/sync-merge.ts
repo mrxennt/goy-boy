@@ -1,4 +1,5 @@
 import type { State } from './store';
+import { START_COINS, emptyCasinoStats, type CasinoStats } from './casino';
 
 /**
  * The rules that decide whose data survives when a device and an account meet.
@@ -35,8 +36,18 @@ function emptyOwned(local: State, owner: string): State {
     achievements: [],
     difficulties: {},
     daily: { streak: 0, lastDate: null, results: {} },
+    /* Coins are part of the account, never inherited from anonymous play. */
+    coins: START_COINS,
+    coinsAt: 0,
+    casino: emptyCasinoStats(),
     sync: { owner, resetAt: 0 },
   };
+}
+
+function laterDay(a: string | null, b: string | null): string | null {
+  if (!a) return b ?? null;
+  if (!b) return a;
+  return a > b ? a : b;
 }
 
 /**
@@ -92,6 +103,30 @@ export function mergeStates(local: State, remoteRaw: unknown, owner: string): St
     .filter((entry, index, list) => list.findIndex((other) => other.id === entry.id && other.at === entry.at) === index)
     .slice(0, 60);
 
+  /* Coins follow the side that changed them last, so a loss on this device is
+     not undone by an older account copy (a max() would do exactly that). */
+  const localCoinsAt = num(local.coinsAt);
+  const remoteCoinsAt = num((remote as Partial<State>).coinsAt);
+  const coinsFromRemote = remoteCoinsAt > localCoinsAt;
+  const coins = coinsFromRemote
+    ? Math.max(0, Math.round(num((remote as Partial<State>).coins, START_COINS)))
+    : local.coins;
+  const remoteCasino = ((remote as Partial<State>).casino ?? {}) as Partial<CasinoStats>;
+  const casino: CasinoStats = {
+    lastBonus: laterDay(
+      local.casino.lastBonus,
+      typeof remoteCasino.lastBonus === 'string' ? remoteCasino.lastBonus : null,
+    ),
+    lastBailout: laterDay(
+      local.casino.lastBailout,
+      typeof remoteCasino.lastBailout === 'string' ? remoteCasino.lastBailout : null,
+    ),
+    wagered: Math.max(local.casino.wagered, num(remoteCasino.wagered)),
+    won: Math.max(local.casino.won, num(remoteCasino.won)),
+    biggestWin: Math.max(local.casino.biggestWin, num(remoteCasino.biggestWin)),
+    rounds: Math.max(local.casino.rounds, num(remoteCasino.rounds)),
+  };
+
   const remoteDaily = (remote.daily ?? {}) as Partial<State['daily']>;
   const dailyResults: Record<string, number> = { ...local.daily.results };
   for (const [key, value] of Object.entries(remoteDaily.results ?? {})) {
@@ -118,6 +153,9 @@ export function mergeStates(local: State, remoteRaw: unknown, owner: string): St
       ]),
     ],
     difficulties: { ...(remote.difficulties ?? {}), ...local.difficulties },
+    coins,
+    coinsAt: Math.max(localCoinsAt, remoteCoinsAt),
+    casino,
     daily: {
       streak: Math.max(local.daily.streak, num(remoteDaily.streak)),
       lastDate:

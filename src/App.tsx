@@ -14,6 +14,8 @@ import { Leaderboard } from './pages/Leaderboard';
 import { HallOfFame } from './pages/HallOfFame';
 import { Beamer } from './pages/Beamer';
 import { DuelPage } from './pages/Duel';
+import { CasinoPage } from './casino/CasinoPage';
+import { CasinoGamePage } from './casino/CasinoGame';
 
 export function App() {
   const route = useRoute();
@@ -34,6 +36,8 @@ export function App() {
   else if (route.path === '/season') page = <Season />;
   else if (route.path === '/leaderboard') page = <Leaderboard />;
   else if (route.path === '/hall-of-fame') page = <HallOfFame />;
+  else if (route.path === '/casino') page = <CasinoPage />;
+  else if (route.path.startsWith('/casino/')) page = <CasinoGamePage id={decodeURIComponent(route.path.slice(8))} />;
   else if (route.path.startsWith('/duell/')) page = <DuelPage id={decodeURIComponent(route.path.slice(7))} />;
   else if (route.path.startsWith('/game/')) page = <Player id={decodeURIComponent(route.path.slice(6))} />;
   else

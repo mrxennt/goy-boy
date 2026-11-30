@@ -7,10 +7,12 @@ import { sfx } from '../lib/sound';
 import { supabase } from '../lib/supabase';
 import { CHAT_NOTIFY_KEY, UNREAD_EVENT, chatNotifyEnabled } from '../chat/unreadBus';
 import { startAccountSync } from '../lib/sync';
+import { formatNumber } from '../lib/utils';
 
 const NAV_ITEMS = [
   { to: '/', label: 'Home' },
   { to: '/games', label: 'Alle Spiele' },
+  { to: '/casino', label: 'Casino' },
   { to: '/categories', label: 'Kategorien' },
   { to: '/favorites', label: 'Favoriten' },
   { to: '/recent', label: 'Zuletzt gespielt' },
@@ -21,7 +23,7 @@ const NAV_ITEMS = [
 
 export function Layout({ children }: { children: ReactNode }) {
   const route = useRoute();
-  const { profile, xp, settings } = useAppState();
+  const { profile, xp, settings, coins } = useAppState();
   const searchRef = useRef<HTMLInputElement>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
@@ -210,6 +212,10 @@ export function Layout({ children }: { children: ReactNode }) {
               ) : null}
             </div>
 
+            <Link to="/casino" className="nav-coins" aria-label={`Casino, ${coins} Coins in der Kasse`} title="Casino & Coins">
+              🪙 {formatNumber(coins)}
+            </Link>
+
             <button
               type="button"
               className="icon-btn"
@@ -291,6 +297,7 @@ export function Layout({ children }: { children: ReactNode }) {
           </div>
           <div className="footer-links">
             <Link to="/games">Alle Spiele</Link>
+            <Link to="/casino">Casino</Link>
             <Link to="/categories">Kategorien</Link>
             <Link to="/favorites">Favoriten</Link>
             <Link to="/profile">Profil</Link>

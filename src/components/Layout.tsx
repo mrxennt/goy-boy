@@ -285,6 +285,9 @@ export function Layout({ children }: { children: ReactNode }) {
             <Link to="/shop" className="mobile-link" onClick={() => setMenuOpen(false)}>
               Shop
             </Link>
+            <Link to="/quests" className="mobile-link" onClick={() => setMenuOpen(false)}>
+              Tagesquests
+            </Link>
             <Link to="/party" className="mobile-link" onClick={() => setMenuOpen(false)}>
               Party-Spiele
             </Link>

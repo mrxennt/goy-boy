@@ -10,6 +10,7 @@ import './shop.css';
 function ItemCard({ item, state, onBuy }: { item: ShopItem; state: State; onBuy: (id: string) => void }) {
   const owned = isOwned(state, item);
   const equipped = isEquipped(state, item);
+  const maxed = item.kind === 'boost' && state.inventory.freezes >= 99;
   const poor = state.coins < item.price;
 
   const action = () => {
@@ -64,9 +65,9 @@ function ItemCard({ item, state, onBuy }: { item: ShopItem; state: State; onBuy:
           type="button"
           className={`btn btn-sm ${equipped || !owned ? 'btn-primary' : 'btn-outline'}`}
           onClick={action}
-          disabled={(!owned && poor) || (equipped && item.kind === 'avatar')}
+          disabled={(!owned && poor) || (equipped && item.kind === 'avatar') || maxed}
         >
-          {label}
+          {maxed ? 'Maximal' : label}
         </button>
       </div>
     </article>

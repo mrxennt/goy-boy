@@ -613,6 +613,8 @@ export function buyInventoryItem(item: { id: string; kind: ShopKind; price: numb
         ? state.inventory.frames.includes(item.id)
         : false;
   if (owned) return 'owned';
+  /* At the cap another freeze would be paid for but never saved. */
+  if (item.kind === 'boost' && state.inventory.freezes >= 99) return 'owned';
   if (state.coins < price) return 'poor';
   const stamp = Date.now();
   commit((s) => ({

@@ -3682,3 +3682,29 @@ textarea {
   background: linear-gradient(90deg, rgba(251, 191, 36, 0.18), rgba(249, 115, 22, 0.14));
   border-bottom: 1px solid rgba(251, 191, 36, 0.35);
 }
+
+/* The shop keeps its place in the top bar only while the full nav is visible;
+   on phones it lives in the menu, so the tools row never overflows. */
+@media (max-width: 820px) {
+  .nav-shop {
+    display: none;
+  }
+}
+
+/* 13" laptops keep the inline navigation, just tighter: without this the nine
+   links plus search, coins and profile push the right edge off screen. */
+@media (min-width: 1181px) and (max-width: 1400px) {
+  .nav-link {
+    padding: 8px 9px;
+    font-size: 12.5px;
+  }
+  .nav-search {
+    width: 160px;
+  }
+  .nav-search:focus-within {
+    width: 190px;
+  }
+  .nav-level {
+    display: none;
+  }
+}

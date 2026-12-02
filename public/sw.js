@@ -78,7 +78,10 @@ async function staleWhileRevalidate(request) {
 
 async function navigation(request) {
   try {
-    const response = await fetch(request);
+    /* `no-cache` skips the browser's HTTP copy. GitHub Pages caches HTML for
+       ten minutes; without this a deploy could hand out the previous index
+       whose hashed chunks were already deleted. */
+    const response = await fetch(request, { cache: 'no-cache' });
     /* Keep the newest index for the offline start. */
     if (cacheable(response)) await put(ROOT_URL, response);
     return response;

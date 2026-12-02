@@ -77,6 +77,10 @@ export type State = {
   inventory: Inventory;
   /** Equipped frame id from the shop, or null for the default ring. */
   frame: string | null;
+  /** When the frame was last equipped; the newer device wins the merge. */
+  frameAt: number;
+  /** When the freeze count last changed (bought or spent); newer wins. */
+  freezesAt: number;
   quests: QuestsState;
   dailyStats: Record<string, DayStats>;
   sync: SyncState;
@@ -105,6 +109,8 @@ const DEFAULT_STATE: State = {
   casino: emptyCasinoStats(),
   inventory: { avatars: [], frames: [], freezes: 0 },
   frame: null,
+  frameAt: 0,
+  freezesAt: 0,
   quests: { day: '', claimed: [] },
   dailyStats: {},
   sync: { owner: null, resetAt: 0 },
@@ -436,6 +442,8 @@ function sanitize(raw: unknown): State {
     };
   }
   base.frame = typeof data.frame === 'string' && data.frame.length > 0 && data.frame.length < 40 ? data.frame : null;
+  base.frameAt = Math.max(0, Number(data.frameAt) || 0);
+  base.freezesAt = Math.max(0, Number(data.freezesAt) || 0);
   if (data.quests && typeof data.quests === 'object') {
     base.quests = {
       day: typeof data.quests.day === 'string' ? data.quests.day.slice(0, 10) : '',
@@ -606,16 +614,19 @@ export function buyInventoryItem(item: { id: string; kind: ShopKind; price: numb
         : false;
   if (owned) return 'owned';
   if (state.coins < price) return 'poor';
+  const stamp = Date.now();
   commit((s) => ({
     ...s,
     coins: Math.min(10_000_000, s.coins - price),
-    coinsAt: Date.now(),
+    coinsAt: stamp,
     inventory:
       item.kind === 'avatar'
         ? { ...s.inventory, avatars: [...s.inventory.avatars, item.id] }
         : item.kind === 'frame'
           ? { ...s.inventory, frames: [...s.inventory.frames, item.id] }
           : { ...s.inventory, freezes: Math.min(99, s.inventory.freezes + 1) },
+    frameAt: item.kind === 'frame' ? stamp : s.frameAt,
+    freezesAt: item.kind === 'boost' ? stamp : s.freezesAt,
   }));
   return 'ok';
 }
@@ -624,7 +635,7 @@ export function buyInventoryItem(item: { id: string; kind: ShopKind; price: numb
 export function equipFrame(id: string | null): boolean {
   if (id !== null && !state.inventory.frames.includes(id)) return false;
   if (state.frame === id) return true;
-  commit((s) => ({ ...s, frame: id }));
+  commit((s) => ({ ...s, frame: id, frameAt: Date.now() }));
   return true;
 }
 
@@ -650,14 +661,6 @@ export function awardQuestReward(questId: string, coins: number, xp: number, tit
   });
   sfx.play('win');
   return true;
-}
-
-/** Consumes a streak freeze for every missed day, if enough are saved up. */
-export function useStreakFreezes(days: number): number {
-  const count = Math.min(days, state.inventory.freezes);
-  if (count <= 0) return 0;
-  commit((s) => ({ ...s, inventory: { ...s.inventory, freezes: s.inventory.freezes - count } }));
-  return count;
 }
 
 export function toggleFavorite(id: string) {
@@ -902,8 +905,10 @@ export function submitDaily(gameId: string, date: string, score: number) {
   const today = dateKey();
   const alreadyToday = state.daily.lastDate === date;
   const missed = state.daily.lastDate ? Math.max(0, dayGap(date, state.daily.lastDate) - 1) : 0;
-  const covered = missed > 0 ? Math.min(missed, state.inventory.freezes) : 0;
-  const freezeHeld = missed > 0 && covered >= missed;
+  /* A freeze is only spent when the saved-up supply covers the whole gap.
+     Otherwise the streak resets and the item stays in the inventory. */
+  const freezeHeld = missed > 0 && state.inventory.freezes >= missed;
+  const covered = freezeHeld ? missed : 0;
   let streak = state.daily.streak;
   if (!alreadyToday) {
     streak =
@@ -914,6 +919,7 @@ export function submitDaily(gameId: string, date: string, score: number) {
     ...s,
     xp: s.xp + Math.round(25 * xpMultiplier()),
     inventory: covered > 0 ? { ...s.inventory, freezes: s.inventory.freezes - covered } : s.inventory,
+    freezesAt: covered > 0 ? Date.now() : s.freezesAt,
     daily: {
       streak,
       lastDate: date === today || s.daily.lastDate === null || date > (s.daily.lastDate ?? '')

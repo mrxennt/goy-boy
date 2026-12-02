@@ -1,3 +1,4 @@
+import './beamer.css';
 import { useEffect, useMemo, useState } from 'react';
 import { GAMES } from '../data/games';
 import { dailyGameFor, dateKey, prettyDate } from '../lib/daily';
@@ -31,61 +32,6 @@ function clockOf(now: number): string {
   return `${pad(date.getHours())}:${pad(date.getMinutes())}`;
 }
 
-const STYLE = `
-@keyframes beamer-ticker {
-  from { transform: translateX(0); }
-  to { transform: translateX(-50%); }
-}
-.beamer-ticker {
-  overflow: hidden;
-  white-space: nowrap;
-  flex: 1;
-  min-width: 0;
-}
-.beamer-ticker-track {
-  display: inline-flex;
-  gap: 48px;
-  padding-left: 100%;
-  animation: beamer-ticker 38s linear infinite;
-}
-.beamer-dots {
-  display: flex;
-  gap: 8px;
-  margin-top: auto;
-  padding-top: 10px;
-}
-.beamer-dot {
-  width: 10px;
-  height: 10px;
-  border-radius: 999px;
-  background: rgba(255, 255, 255, 0.18);
-  transition: background 200ms ease, width 200ms ease;
-}
-.beamer-dot.is-active {
-  width: 26px;
-  background: #a78bfa;
-}
-.beamer-clock {
-  text-align: right;
-  display: grid;
-  gap: 2px;
-}
-.beamer-clock b {
-  font-size: clamp(22px, 2.4vw, 38px);
-  font-variant-numeric: tabular-nums;
-  letter-spacing: -0.02em;
-}
-.beamer-clock small {
-  font-size: clamp(11px, 1.1vw, 15px);
-  letter-spacing: 0.14em;
-  text-transform: uppercase;
-  color: var(--muted);
-}
-.beamer-countdown {
-  color: #d9f99d;
-  font-variant-numeric: tabular-nums;
-}
-`;
 
 /** A projector view: one screen, big type, refreshes itself every 30 seconds. */
 export function Beamer() {
@@ -168,7 +114,6 @@ export function Beamer() {
 
   return (
     <div className="beamer">
-      <style>{STYLE}</style>
 
       <header className="beamer-head">
         <div>

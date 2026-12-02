@@ -42,6 +42,8 @@ function emptyOwned(local: State, owner: string): State {
     casino: emptyCasinoStats(),
     inventory: { avatars: [], frames: [], freezes: 0 },
     frame: null,
+    frameAt: 0,
+    freezesAt: 0,
     quests: { day: '', claimed: [] },
     dailyStats: {},
     sync: { owner, resetAt: 0 },
@@ -140,6 +142,13 @@ export function mergeStates(local: State, remoteRaw: unknown, owner: string): St
   /* Bought items are owned on both sides: the union survives, nothing is
      refunded, and an older account copy cannot take an avatar back. */
   const remoteInventory = (remote as Partial<State>).inventory;
+  /* Freezes are consumable and an equip can be undone, so a plain max() would
+     resurrect spent freezes or a frame the player took off. The side that last
+     touched them wins; equal timestamps keep the device's own state. */
+  const localFreezesAt = num(local.freezesAt);
+  const remoteFreezesAt = num((remote as Partial<State>).freezesAt);
+  const localFrameAt = num(local.frameAt);
+  const remoteFrameAt = num((remote as Partial<State>).frameAt);
   const inventory = {
     avatars: [
       ...new Set([
@@ -153,7 +162,12 @@ export function mergeStates(local: State, remoteRaw: unknown, owner: string): St
         ...(Array.isArray(remoteInventory?.frames) ? remoteInventory.frames.filter((id) => typeof id === 'string') : []),
       ]),
     ].slice(0, 40),
-    freezes: Math.max(local.inventory.freezes, num(remoteInventory?.freezes)),
+    freezes:
+      remoteFreezesAt === localFreezesAt
+        ? Math.max(local.inventory.freezes, num(remoteInventory?.freezes))
+        : remoteFreezesAt > localFreezesAt
+          ? Math.max(0, Math.floor(num(remoteInventory?.freezes)))
+          : local.inventory.freezes,
   };
 
   /* Quest claims belong to a day; a newer day wins, the same day merges. */
@@ -186,7 +200,9 @@ export function mergeStates(local: State, remoteRaw: unknown, owner: string): St
     ...local,
     records,
     inventory,
-    frame: local.frame ?? (remote as Partial<State>).frame ?? null,
+    frame: remoteFrameAt > localFrameAt ? ((remote as Partial<State>).frame ?? null) : local.frame,
+    frameAt: Math.max(localFrameAt, remoteFrameAt),
+    freezesAt: Math.max(localFreezesAt, remoteFreezesAt),
     quests,
     dailyStats,
     /* Favourites come from this device, so removing one stays removed. */

@@ -741,7 +741,7 @@ function OwnerApp({ client }: { client: SupabaseClient }) {
           </ul>
         ) : (
           <p className="muted small">
-            Noch keine Aktionen aufgezeichnet. Events, Geschenke und Casino-Änderungen landen hier.
+            Noch keine Aktionen aufgezeichnet. Events und Geschenke landen hier.
           </p>
         )}
       </section>

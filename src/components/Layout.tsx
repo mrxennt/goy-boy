@@ -22,7 +22,6 @@ const NAV_ITEMS = [
   { to: '/chat', label: 'Chat' },
   { to: '/season', label: 'Saison' },
   { to: '/leaderboard', label: 'Rangliste' },
-  { to: '/quests', label: 'Quests' },
 ];
 
 export function Layout({ children }: { children: ReactNode }) {
@@ -223,7 +222,7 @@ export function Layout({ children }: { children: ReactNode }) {
               ) : null}
             </div>
 
-            <Link to="/shop" className="icon-btn" aria-label="Shop öffnen" title="Shop">
+            <Link to="/shop" className="icon-btn nav-shop" aria-label="Shop öffnen" title="Shop">
               🛍
             </Link>
 

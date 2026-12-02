@@ -3,7 +3,7 @@
   "private": true,
   "version": "1.0.0",
   "type": "module",
-  "description": "GOY BOY - Browser-Gaming-Plattform mit 25 spielbaren Spielen",
+  "description": "GOY BOY - Browser-Gaming-Plattform mit 50 spielbaren Spielen",
   "scripts": {
     "dev": "vite",
     "build": "tsc --noEmit && vite build",

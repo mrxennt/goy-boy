@@ -1,4 +1,4 @@
-import { buyInventoryItem, equipFrame, getState, updateProfile, useAppState } from './store';
+import { buyInventoryItem, equipFrame, updateProfile } from './store';
 import type { State } from './store';
 import { pushToast } from './toast';
 import { sfx } from './sound';
@@ -144,15 +144,3 @@ export function buyItem(id: string): 'ok' | 'owned' | 'poor' | 'unknown' {
   return 'ok';
 }
 
-/** True when this avatar may be worn (free ones or bought ones). */
-export function ownsAvatar(state: State, avatar: string, freeAvatars: string[]): boolean {
-  return freeAvatars.includes(avatar) || state.inventory.avatars.includes(avatar);
-}
-
-export function useShopState(): State {
-  return useAppState();
-}
-
-export function shopBalance(): number {
-  return getState().coins;
-}

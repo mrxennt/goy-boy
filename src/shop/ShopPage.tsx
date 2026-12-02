@@ -48,6 +48,9 @@ function ItemCard({ item, state, onBuy }: { item: ShopItem; state: State; onBuy:
       <div className="shop-card-body">
         <b>{item.name}</b>
         <small className="muted">{item.desc}</small>
+        {!owned && poor ? (
+          <small className="shop-missing">Noch {formatNumber(item.price - state.coins)} Coins fehlen</small>
+        ) : null}
       </div>
       <div className="shop-card-foot">
         {item.kind === 'boost' ? (

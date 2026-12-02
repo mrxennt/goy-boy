@@ -401,7 +401,7 @@ export function PollDialog({
   onCreated: () => void;
 }) {
   const [question, setQuestion] = useState('');
-  const [options, setOptions] = useState(['', '', '', '']);
+  const [options, setOptions] = useState<string[]>(['', '']);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -414,6 +414,14 @@ export function PollDialog({
     }
     if (cleaned.length < 2) {
       setError('Mindestens zwei Antworten.');
+      return;
+    }
+    if (cleaned.length > 6) {
+      setError('Höchstens sechs Antworten.');
+      return;
+    }
+    if (new Set(cleaned.map((option) => option.toLowerCase())).size !== cleaned.length) {
+      setError('Jede Antwort darf nur einmal vorkommen.');
       return;
     }
     setBusy(true);
@@ -441,17 +449,42 @@ export function PollDialog({
           <input value={question} maxLength={200} autoFocus onChange={(event) => setQuestion(event.target.value)} placeholder="Wer kommt am Samstag?" />
         </label>
         {options.map((option, index) => (
-          <label className="field" key={index}>
-            <span>Antwort {index + 1}{index > 1 ? ' (optional)' : ''}</span>
-            <input
-              value={option}
-              maxLength={80}
-              onChange={(event) =>
-                setOptions((previous) => previous.map((value, i) => (i === index ? event.target.value : value)))
-              }
-            />
-          </label>
+          <div className="field" key={index}>
+            <span>Antwort {index + 1}</span>
+            <div className="poll-option-row">
+              <input
+                value={option}
+                maxLength={80}
+                placeholder={index < 2 ? 'Pflichtfeld' : 'optional'}
+                onChange={(event) =>
+                  setOptions((previous) => previous.map((value, i) => (i === index ? event.target.value : value)))
+                }
+              />
+              {options.length > 2 ? (
+                <button
+                  type="button"
+                  className="icon-btn"
+                  aria-label={`Antwort ${index + 1} entfernen`}
+                  title="Antwort entfernen"
+                  onClick={() => setOptions((previous) => previous.filter((_value, i) => i !== index))}
+                >
+                  ✕
+                </button>
+              ) : null}
+            </div>
+          </div>
         ))}
+        <div className="poll-option-actions">
+          <button
+            type="button"
+            className="btn btn-ghost btn-sm"
+            disabled={options.length >= 6}
+            onClick={() => setOptions((previous) => [...previous, ''])}
+          >
+            ＋ Antwort hinzufügen
+          </button>
+          <span className="muted tiny">2 bis 6 Antworten</span>
+        </div>
         {error ? <p className="chat-error">{error}</p> : null}
         <div className="modal-foot">
           <button type="button" className="btn btn-ghost" onClick={onClose} disabled={busy}>

@@ -10,6 +10,7 @@ import {
   type GameMeta,
 } from '../data/games';
 import { DailyCard } from '../components/DailyCard';
+import { QuestStrip } from './Quests';
 import { GameRow } from '../components/GameRow';
 import { FavoriteButton } from '../components/FavoriteButton';
 import { Link, navigate } from '../lib/router';
@@ -169,6 +170,8 @@ export function Home() {
       </section>
 
       <DailyCard />
+
+      <QuestStrip />
 
       <section className="casino-banner" aria-label="GOY Casino">
         <div className="casino-banner-copy">

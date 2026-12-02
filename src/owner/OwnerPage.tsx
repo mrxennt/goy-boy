@@ -7,6 +7,7 @@ import { GAMES } from '../data/games';
 import { Link } from '../lib/router';
 import { sfx } from '../lib/sound';
 import { refreshCasinoBoost } from '../lib/casino-boost';
+import { minutesLeft, refreshEvents, type EventKind, type OwnerEvent } from '../lib/events';
 import { formatNumber } from '../lib/utils';
 import '../chat/chat.css';
 import './owner.css';
@@ -27,6 +28,38 @@ type OwnerPlayer = {
   achievements: number;
   saved_at: string | null;
 };
+
+type AuditRow = {
+  actor_name: string;
+  action: string;
+  target: string | null;
+  detail: Record<string, unknown> | null;
+  created_at: string;
+};
+
+const ACTION_LABEL: Record<string, string> = {
+  event_set: 'Event gestartet',
+  event_clear: 'Event beendet',
+  gift_all: 'Coins an alle',
+};
+
+function auditDetail(row: AuditRow): string {
+  const detail = row.detail ?? {};
+  if (row.action === 'gift_all') {
+    return `+${formatNumber(Number(detail.coins) || 0)} Coins · ${Number(detail.accounts) || 0} Konten`;
+  }
+  if (row.action === 'event_set') {
+    const kind = detail.kind === 'coins' ? 'Coins' : 'XP';
+    return `${kind} ×${Number(detail.multiplier) || 1}`;
+  }
+  return '';
+}
+
+function auditTime(iso: string): string {
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return '';
+  return date.toLocaleString('de-DE', { dateStyle: 'short', timeStyle: 'short' });
+}
 
 function dateLabel(iso: string | null): string {
   if (!iso) return 'kein Spielstand';
@@ -72,6 +105,13 @@ function OwnerApp({ client }: { client: SupabaseClient }) {
   const [scoreInput, setScoreInput] = useState('1000');
   const [boost, setBoost] = useState(1);
   const [boostInput, setBoostInput] = useState('2');
+  const [event, setEvent] = useState<OwnerEvent | null>(null);
+  const [eventKind, setEventKind] = useState<EventKind>('xp');
+  const [eventMultiplier, setEventMultiplier] = useState('2');
+  const [eventMinutes, setEventMinutes] = useState('60');
+  const [giftInput, setGiftInput] = useState('1000');
+  const [audit, setAudit] = useState<AuditRow[]>([]);
+  const [, setClock] = useState(0);
   const state = useAppState();
 
   const load = useCallback(async () => {
@@ -103,6 +143,13 @@ function OwnerApp({ client }: { client: SupabaseClient }) {
     const { data: currentBoost, error: boostError } = await client.rpc('casino_boost');
     if (!boostError) setBoost(Number(currentBoost) || 1);
 
+    /* The tools migration may not be applied yet; a missing RPC must not block
+       the rest of the panel, so these two load best-effort. */
+    const { data: eventData } = await client.rpc('owner_event_get');
+    setEvent(eventData && typeof eventData === 'object' ? (eventData as OwnerEvent) : null);
+    const { data: auditData } = await client.rpc('owner_audit_list', { p_limit: 20 });
+    setAudit(Array.isArray(auditData) ? (auditData as AuditRow[]) : []);
+
     setAllowed(true);
     setReady(true);
   }, [client]);
@@ -110,6 +157,13 @@ function OwnerApp({ client }: { client: SupabaseClient }) {
   useEffect(() => {
     void load();
   }, [load]);
+
+  /* The remaining time of a running event has to tick without a reload. */
+  useEffect(() => {
+    if (!event) return;
+    const timer = window.setInterval(() => setClock((tick) => tick + 1), 30000);
+    return () => window.clearInterval(timer);
+  }, [event]);
 
   const selected = useMemo(
     () => players.find((player) => player.user_id === selectedId) ?? null,
@@ -253,6 +307,50 @@ function OwnerApp({ client }: { client: SupabaseClient }) {
     });
   };
 
+  const startEvent = () => {
+    const multiplier = Number(eventMultiplier);
+    const minutes = Math.round(Number(eventMinutes));
+    if (!Number.isFinite(multiplier) || multiplier < 1 || multiplier > 10) {
+      setError('Der Faktor liegt zwischen ×1 und ×10.');
+      return;
+    }
+    if (!Number.isFinite(minutes) || minutes < 5 || minutes > 1440) {
+      setError('Die Dauer liegt zwischen 5 und 1440 Minuten.');
+      return;
+    }
+    const label = eventKind === 'xp' ? 'XP' : 'Coins';
+    void run(
+      `Event ×${multiplier} ${label} läuft jetzt ${minutes} Minuten`,
+      () => client.rpc('owner_event_set', { p_kind: eventKind, p_multiplier: multiplier, p_minutes: minutes }),
+      () => {
+        void refreshEvents(true);
+      },
+    );
+  };
+
+  const endEvent = () => {
+    void run('Event beendet', () => client.rpc('owner_event_clear'), () => {
+      void refreshEvents(true);
+    });
+  };
+
+  const giftAll = () => {
+    const coins = Math.round(Number(giftInput));
+    if (!Number.isFinite(coins) || coins < 1 || coins > 100000) {
+      setError('Das Geschenk liegt zwischen 1 und 100.000 Coins.');
+      return;
+    }
+    if (!window.confirm(`${formatNumber(coins)} Coins an alle ${players.length} Konten verteilen? Das lässt sich nicht zurücknehmen.`)) return;
+    void run(
+      `${formatNumber(coins)} Coins an alle verteilt`,
+      () => client.rpc('owner_gift_all', { p_coins: coins }),
+      (data) => {
+        const count = Number(data);
+        if (Number.isFinite(count) && count > 0) setNote(`${formatNumber(coins)} Coins an ${count} Konten verteilt.`);
+      },
+    );
+  };
+
   return (
     <div className="page chat-page admin-page owner-page">
       <header className="chat-head">
@@ -303,6 +401,96 @@ function OwnerApp({ client }: { client: SupabaseClient }) {
           <button type="button" className="btn btn-primary btn-sm" disabled={busy} onClick={applyBoost}>
             Anwenden
           </button>
+        </div>
+      </section>
+
+      <section className="panel owner-event">
+        <div className="owner-event-head">
+          <div>
+            <h2>Live-Event</h2>
+            <p className="muted small">
+              Multipliziert XP oder Casino-Gewinne für alle – auch ohne Anmeldung, bis die Zeit abläuft.
+            </p>
+          </div>
+          <span className={`owner-event-badge ${event ? 'is-on' : ''}`}>
+            {event
+              ? `${event.kind === 'xp' ? 'XP' : 'Coins'} ×${event.multiplier} · noch ${minutesLeft(event)} Min.`
+              : 'Kein Event aktiv'}
+          </span>
+        </div>
+        <div className="admin-row owner-event-form">
+          <select
+            value={eventKind}
+            aria-label="Event-Art"
+            onChange={(event) => setEventKind(event.target.value === 'coins' ? 'coins' : 'xp')}
+          >
+            <option value="xp">XP</option>
+            <option value="coins">Coins</option>
+          </select>
+          <label className="owner-field">
+            <span className="muted tiny">Faktor</span>
+            <input
+              type="number"
+              inputMode="decimal"
+              min={1}
+              max={10}
+              step={0.5}
+              value={eventMultiplier}
+              aria-label="Event-Faktor"
+              onChange={(change) => setEventMultiplier(change.target.value)}
+            />
+          </label>
+          <label className="owner-field">
+            <span className="muted tiny">Minuten</span>
+            <input
+              type="number"
+              inputMode="numeric"
+              min={5}
+              max={1440}
+              step={5}
+              value={eventMinutes}
+              aria-label="Event-Dauer in Minuten"
+              onChange={(change) => setEventMinutes(change.target.value)}
+            />
+          </label>
+          <button type="button" className="btn btn-primary btn-sm" disabled={busy} onClick={startEvent}>
+            Event starten
+          </button>
+          {event ? (
+            <button type="button" className="btn btn-ghost btn-sm" disabled={busy} onClick={endEvent}>
+              Beenden
+            </button>
+          ) : null}
+        </div>
+      </section>
+
+      <section className="panel owner-event">
+        <div className="owner-event-head">
+          <div>
+            <h2>Geschenk an alle</h2>
+            <p className="muted small">
+              Schreibt jedem Konto Coins direkt in den Spielstand. Gilt auch für Geräte, die gerade offline sind.
+            </p>
+          </div>
+        </div>
+        <div className="admin-row owner-event-form">
+          <label className="owner-field">
+            <span className="muted tiny">Coins pro Konto</span>
+            <input
+              type="number"
+              inputMode="numeric"
+              min={1}
+              max={100000}
+              step={100}
+              value={giftInput}
+              aria-label="Coins pro Konto"
+              onChange={(change) => setGiftInput(change.target.value)}
+            />
+          </label>
+          <button type="button" className="btn btn-outline btn-sm" disabled={busy || !players.length} onClick={giftAll}>
+            An alle verteilen
+          </button>
+          <span className="muted tiny">{players.length} Konten betroffen</span>
         </div>
       </section>
 
@@ -533,6 +721,30 @@ function OwnerApp({ client }: { client: SupabaseClient }) {
           )}
         </section>
       </div>
+
+      <section className="panel owner-audit-panel">
+        <header className="panel-head">
+          <h2>Audit-Log</h2>
+          <span className="muted tiny">letzte {audit.length} Aktionen</span>
+        </header>
+        {audit.length ? (
+          <ul className="owner-audit">
+            {audit.map((row, index) => (
+              <li key={`${row.created_at}-${index}`}>
+                <span className="owner-audit-actor">{row.actor_name}</span>
+                <span className="owner-audit-action">{ACTION_LABEL[row.action] ?? row.action}</span>
+                {row.target ? <span className="owner-audit-target">@{row.target}</span> : null}
+                <span className="owner-audit-detail">{auditDetail(row)}</span>
+                <span className="owner-audit-time muted tiny">{auditTime(row.created_at)}</span>
+              </li>
+            ))}
+          </ul>
+        ) : (
+          <p className="muted small">
+            Noch keine Aktionen aufgezeichnet. Events, Geschenke und Casino-Änderungen landen hier.
+          </p>
+        )}
+      </section>
     </div>
   );
 }

@@ -892,6 +892,58 @@
   flex: none;
 }
 
+.chat-poll-error {
+  padding: 8px 16px 0;
+}
+
+.chat-poll-option:disabled {
+  cursor: default;
+}
+
+.chat-poll-option:disabled:hover {
+  border-color: var(--line);
+}
+
+.chat-poll-option:disabled.is-mine:hover {
+  border-color: rgba(139, 92, 246, 0.7);
+}
+
+.chat-poll-add {
+  flex: none;
+  width: 42px;
+  height: 42px;
+  border-radius: 12px;
+  border: 1px solid var(--line);
+  background: rgba(255, 255, 255, 0.05);
+  color: var(--text);
+  font-size: 17px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.chat-poll-add:hover {
+  border-color: rgba(139, 92, 246, 0.6);
+  background: rgba(139, 92, 246, 0.12);
+}
+
+.poll-option-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.poll-option-row input {
+  flex: 1;
+  min-width: 0;
+}
+
+.poll-option-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
 .chat-reactions {
   display: flex;
   gap: 4px;

@@ -22,6 +22,7 @@ export const gameLoaders: Record<string, () => Promise<{ default: ComponentType<
   reversi: () => import('./reversi'),
   'neon-drift': () => import('./neon-drift'),
   'endless-runner': () => import('./endless-runner'),
+  'grand-prix': () => import('./grand-prix'),
   'mini-golf': () => import('./mini-golf'),
   'pong-2p': () => import('./pong-2p'),
   'tictactoe-2p': () => import('./tictactoe-2p'),

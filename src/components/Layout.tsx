@@ -8,6 +8,8 @@ import { supabase } from '../lib/supabase';
 import { CHAT_NOTIFY_KEY, UNREAD_EVENT, chatNotifyEnabled } from '../chat/unreadBus';
 import { startAccountSync } from '../lib/sync';
 import { refreshCasinoBoost } from '../lib/casino-boost';
+import { refreshEvents } from '../lib/events';
+import { useOnline } from '../lib/pwa';
 import { formatNumber } from '../lib/utils';
 
 const NAV_ITEMS = [
@@ -20,11 +22,13 @@ const NAV_ITEMS = [
   { to: '/chat', label: 'Chat' },
   { to: '/season', label: 'Saison' },
   { to: '/leaderboard', label: 'Rangliste' },
+  { to: '/quests', label: 'Quests' },
 ];
 
 export function Layout({ children }: { children: ReactNode }) {
   const route = useRoute();
   const { profile, xp, settings, coins } = useAppState();
+  const online = useOnline();
   const searchRef = useRef<HTMLInputElement>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
@@ -39,6 +43,7 @@ export function Layout({ children }: { children: ReactNode }) {
   /* The owner can raise the casino payout; payouts read the cached value. */
   useEffect(() => {
     void refreshCasinoBoost();
+    void refreshEvents();
   }, []);
   const routeRef = useRef(route.path);
   routeRef.current = route.path;
@@ -218,6 +223,10 @@ export function Layout({ children }: { children: ReactNode }) {
               ) : null}
             </div>
 
+            <Link to="/shop" className="icon-btn" aria-label="Shop öffnen" title="Shop">
+              🛍
+            </Link>
+
             <Link to="/casino" className="nav-coins" aria-label={`Casino, ${coins} Coins in der Kasse`} title="Casino & Coins">
               🪙 {formatNumber(coins)}
             </Link>
@@ -274,6 +283,15 @@ export function Layout({ children }: { children: ReactNode }) {
             <Link to="/chat" className="mobile-link" onClick={() => setMenuOpen(false)}>
               Chat
             </Link>
+            <Link to="/shop" className="mobile-link" onClick={() => setMenuOpen(false)}>
+              Shop
+            </Link>
+            <Link to="/party" className="mobile-link" onClick={() => setMenuOpen(false)}>
+              Party-Spiele
+            </Link>
+            <Link to="/friends" className="mobile-link" onClick={() => setMenuOpen(false)}>
+              Freunde
+            </Link>
             <Link to="/profile" className="mobile-link" onClick={() => setMenuOpen(false)}>
               Profil & Erfolge
             </Link>
@@ -291,6 +309,12 @@ export function Layout({ children }: { children: ReactNode }) {
         ) : null}
       </header>
 
+      {!online ? (
+        <div className="offline-bar" role="status">
+          <span aria-hidden>📡</span> Offline – spielbar, Fortschritt bleibt auf diesem Gerät.
+        </div>
+      ) : null}
+
       <main className="main">{children}</main>
 
       <footer className="footer">
@@ -304,6 +328,10 @@ export function Layout({ children }: { children: ReactNode }) {
           <div className="footer-links">
             <Link to="/games">Alle Spiele</Link>
             <Link to="/casino">Casino</Link>
+            <Link to="/shop">Shop</Link>
+            <Link to="/quests">Quests</Link>
+            <Link to="/party">Party</Link>
+            <Link to="/friends">Freunde</Link>
             <Link to="/categories">Kategorien</Link>
             <Link to="/favorites">Favoriten</Link>
             <Link to="/profile">Profil</Link>

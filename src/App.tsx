@@ -17,6 +17,10 @@ import { DuelPage } from './pages/Duel';
 import { CasinoPage } from './casino/CasinoPage';
 import { CasinoGamePage } from './casino/CasinoGame';
 import { OwnerPage } from './owner/OwnerPage';
+import { ShopPage } from './shop/ShopPage';
+import { Quests } from './pages/Quests';
+import { PartyPage } from './party/PartyPage';
+import { FriendsPage } from './pages/FriendsPage';
 
 export function App() {
   const route = useRoute();
@@ -38,6 +42,10 @@ export function App() {
   else if (route.path === '/season') page = <Season />;
   else if (route.path === '/leaderboard') page = <Leaderboard />;
   else if (route.path === '/hall-of-fame') page = <HallOfFame />;
+  else if (route.path === '/shop') page = <ShopPage />;
+  else if (route.path === '/quests') page = <Quests />;
+  else if (route.path === '/party') page = <PartyPage />;
+  else if (route.path === '/friends') page = <FriendsPage />;
   else if (route.path === '/casino') page = <CasinoPage />;
   else if (route.path.startsWith('/casino/')) page = <CasinoGamePage id={decodeURIComponent(route.path.slice(8))} />;
   else if (route.path.startsWith('/duell/')) page = <DuelPage id={decodeURIComponent(route.path.slice(7))} />;

@@ -119,3 +119,153 @@
   width: 110px;
   min-width: 90px;
 }
+
+/* Live events, gift and audit log */
+
+.owner-event {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.owner-event-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+  flex-wrap: wrap;
+}
+
+.owner-event-head h2 {
+  font-size: 16px;
+  margin-bottom: 2px;
+}
+
+.owner-event-badge {
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  padding: 4px 12px;
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.owner-event-badge.is-on {
+  color: var(--cyan);
+  border-color: rgba(34, 211, 238, 0.5);
+  background: rgba(34, 211, 238, 0.08);
+}
+
+.owner-event-form {
+  align-items: flex-end;
+}
+
+.owner-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.owner-field input[type='number'] {
+  width: 110px;
+  height: 34px;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  background: rgba(255, 255, 255, 0.05);
+  padding: 0 10px;
+  color: var(--text);
+  font: inherit;
+  font-size: 13px;
+  outline: none;
+}
+
+.owner-field input[type='number']:focus {
+  border-color: rgba(139, 92, 246, 0.6);
+}
+
+.owner-audit {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.owner-audit li {
+  display: grid;
+  grid-template-columns: minmax(90px, 0.8fr) minmax(120px, 1fr) minmax(0, 0.9fr) minmax(0, 1.2fr) auto;
+  gap: 10px;
+  align-items: baseline;
+  padding: 9px 0;
+  border-bottom: 1px solid var(--line);
+  font-size: 12.5px;
+}
+
+.owner-audit li:last-child {
+  border-bottom: none;
+}
+
+.owner-audit-actor {
+  font-weight: 700;
+  color: var(--text);
+}
+
+.owner-audit-action {
+  color: var(--violet-soft);
+}
+
+.owner-audit-target {
+  font-family: var(--mono);
+  font-size: 11.5px;
+  color: var(--muted);
+}
+
+.owner-audit-detail {
+  color: var(--muted);
+}
+
+.owner-audit-time {
+  text-align: right;
+  white-space: nowrap;
+}
+
+@media (max-width: 720px) {
+  .owner-audit li {
+    grid-template-columns: 1fr auto;
+    grid-template-areas:
+      'actor time'
+      'action detail'
+      'target target';
+    row-gap: 4px;
+  }
+
+  .owner-audit li > * {
+    min-width: 0;
+  }
+
+  .owner-audit-actor {
+    grid-area: actor;
+  }
+
+  .owner-audit-time {
+    grid-area: time;
+  }
+
+  .owner-audit-action {
+    grid-area: action;
+  }
+
+  .owner-audit-detail {
+    grid-area: detail;
+    text-align: right;
+  }
+
+  .owner-audit-target {
+    grid-area: target;
+  }
+
+  .owner-field input[type='number'] {
+    width: 90px;
+  }
+}

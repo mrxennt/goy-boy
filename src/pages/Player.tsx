@@ -5,13 +5,14 @@ import { useGame } from '../lib/hooks';
 import { Link, navigate, useRoute } from '../lib/router';
 import { dateKey, prettyDate } from '../lib/daily';
 import { clearRun, hasRun, markResume, subscribeRuns } from '../lib/runs';
-import { useAppState } from '../lib/store';
+import { levelOf, useAppState } from '../lib/store';
 import { FavoriteButton } from '../components/FavoriteButton';
 import { GameCard } from '../components/GameCard';
 import { formatDuration, formatNumber } from '../lib/utils';
 import { sfx } from '../lib/sound';
 import { acceptDuel, createDuel, duelLink, fetchDuel } from '../lib/duels';
 import { currentUserId, rankForScore, setPlaying, type Placement } from '../lib/leaderboard';
+import { shareResult } from '../lib/share';
 
 export function Player({ id }: { id: string }) {
   const game = getGame(id);
@@ -47,6 +48,8 @@ function GameView({ game }: { game: GameMeta }) {
   const [duelNotice, setDuelNotice] = useState<string | null>(null);
   const [duelResult, setDuelResult] = useState<{ me: number; rival: string; rivalScore: number } | null>(null);
   const [duelBusy, setDuelBusy] = useState(false);
+  const [shareBusy, setShareBusy] = useState(false);
+  const [shareNotice, setShareNotice] = useState<string | null>(null);
   const finishedScore = session.result?.score ?? session.score;
   const isOver = session.status === 'over';
 
@@ -144,6 +147,31 @@ function GameView({ game }: { game: GameMeta }) {
     } catch {
       setDuelNotice(`Duell-Link: ${link}`);
     }
+  };
+
+  const shareRun = async () => {
+    if (!game.score || finishedScore <= 0) return;
+    setShareBusy(true);
+    setShareNotice(null);
+    const outcome = await shareResult({
+      gameName: game.name,
+      icon: game.icon,
+      score: finishedScore,
+      best: Math.max(state.records[game.id]?.best ?? 0, finishedScore),
+      isRecord: Boolean(session.result?.isRecord),
+      level: levelOf(state.xp),
+      playerName: state.profile.name,
+    });
+    setShareBusy(false);
+    setShareNotice(
+      outcome === 'shared'
+        ? 'Ergebnis geteilt.'
+        : outcome === 'downloaded'
+          ? 'Bild gespeichert – du findest es im Downloads-Ordner.'
+          : outcome === 'copied'
+            ? 'Ergebnis als Text in die Zwischenablage kopiert.'
+            : 'Teilen war nicht möglich – der Lauf zählt trotzdem.',
+    );
   };
 
   useEffect(() => {
@@ -264,6 +292,9 @@ function GameView({ game }: { game: GameMeta }) {
             <Link to="/leaderboard" className="btn btn-ghost btn-sm">
               Rangliste
             </Link>
+            <button type="button" className="btn btn-outline btn-sm" disabled={shareBusy} onClick={() => void shareRun()}>
+              {shareBusy ? '…' : '📸 Teilen'}
+            </button>
             <button type="button" className="btn btn-outline btn-sm" disabled={duelBusy} onClick={() => void shareDuel()}>
               ⚔️ Duell teilen
             </button>
@@ -283,6 +314,7 @@ function GameView({ game }: { game: GameMeta }) {
         </div>
       ) : null}
       {duelNotice ? <p className="muted small duel-notice">{duelNotice}</p> : null}
+      {shareNotice ? <p className="muted small duel-notice">{shareNotice}</p> : null}
 
       <div className="player-info">
         <section className="panel player-about">

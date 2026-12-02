@@ -14,10 +14,13 @@ import {
   type CasinoStats,
 } from './casino';
 import { casinoBoost } from './casino-boost';
+import { coinMultiplier, xpMultiplier } from './events';
 
 const STORAGE_KEY = 'goyboy.profile.v1';
 const HISTORY_LIMIT = 60;
 const XP_PER_LEVEL = 250;
+/** Daily quest counters are only kept for a fortnight. */
+const STATS_DAYS = 14;
 
 export type EffectsMode = 'full' | 'reduced';
 export type Settings = { sfx: boolean; music: boolean; volume: number; effects: EffectsMode };
@@ -31,6 +34,20 @@ export type DailyState = {
   /** `${date}|${gameId}` → best daily score. */
   results: Record<string, number>;
 };
+
+/** Everything bought in the shop. Free avatars are not listed here. */
+export type Inventory = {
+  avatars: string[];
+  frames: string[];
+  /** Streak freezes cover a missed daily-challenge day. */
+  freezes: number;
+};
+
+/** Which quests were claimed on which day. */
+export type QuestsState = { day: string; claimed: string[] };
+
+/** Counters for the daily quests, one entry per calendar day. */
+export type DayStats = { plays: number; bests: number; casino: number; coinsWon: number };
 
 /**
  * Who the local profile belongs to. `owner` is the chat account whose progress
@@ -56,6 +73,12 @@ export type State = {
   /** When the coins last changed, so an older account copy cannot undo a loss. */
   coinsAt: number;
   casino: CasinoStats;
+  /** Shop purchases; the free avatars in AVATARS are not part of it. */
+  inventory: Inventory;
+  /** Equipped frame id from the shop, or null for the default ring. */
+  frame: string | null;
+  quests: QuestsState;
+  dailyStats: Record<string, DayStats>;
   sync: SyncState;
 };
 
@@ -80,6 +103,10 @@ const DEFAULT_STATE: State = {
   coins: START_COINS,
   coinsAt: 0,
   casino: emptyCasinoStats(),
+  inventory: { avatars: [], frames: [], freezes: 0 },
+  frame: null,
+  quests: { day: '', claimed: [] },
+  dailyStats: {},
   sync: { owner: null, resetAt: 0 },
 };
 
@@ -394,6 +421,44 @@ function sanitize(raw: unknown): State {
       rounds: Math.max(0, Math.round(Number(casino.rounds) || 0)),
     };
   }
+  if (data.inventory && typeof data.inventory === 'object') {
+    const inventory = data.inventory as Partial<Inventory>;
+    const avatars = Array.isArray(inventory.avatars)
+      ? [...new Set(inventory.avatars.filter((id): id is string => typeof id === 'string' && id.length > 0 && id.length < 40))]
+      : [];
+    const frames = Array.isArray(inventory.frames)
+      ? [...new Set(inventory.frames.filter((id): id is string => typeof id === 'string' && id.length > 0 && id.length < 40))]
+      : [];
+    base.inventory = {
+      avatars: avatars.slice(0, 80),
+      frames: frames.slice(0, 40),
+      freezes: Math.min(99, Math.max(0, Math.floor(Number(inventory.freezes) || 0))),
+    };
+  }
+  base.frame = typeof data.frame === 'string' && data.frame.length > 0 && data.frame.length < 40 ? data.frame : null;
+  if (data.quests && typeof data.quests === 'object') {
+    base.quests = {
+      day: typeof data.quests.day === 'string' ? data.quests.day.slice(0, 10) : '',
+      claimed: Array.isArray(data.quests.claimed)
+        ? [...new Set(data.quests.claimed.filter((id): id is string => typeof id === 'string' && id.length < 60))]
+        : [],
+    };
+  }
+  if (data.dailyStats && typeof data.dailyStats === 'object') {
+    const stats: Record<string, DayStats> = {};
+    for (const [day, value] of Object.entries(data.dailyStats)) {
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(day) || !value || typeof value !== 'object') continue;
+      const entry = value as Partial<DayStats>;
+      stats[day] = {
+        plays: Math.max(0, Math.floor(Number(entry.plays) || 0)),
+        bests: Math.max(0, Math.floor(Number(entry.bests) || 0)),
+        casino: Math.max(0, Math.floor(Number(entry.casino) || 0)),
+        coinsWon: Math.max(0, Math.floor(Number(entry.coinsWon) || 0)),
+      };
+    }
+    const keep = Object.keys(stats).sort().slice(-STATS_DAYS);
+    for (const day of keep) base.dailyStats[day] = stats[day];
+  }
   if (data.sync && typeof data.sync === 'object') {
     base.sync = {
       owner: typeof data.sync.owner === 'string' ? data.sync.owner : null,
@@ -510,6 +575,91 @@ function commit(mutate: (s: State) => State, options: { sound?: boolean } = {}) 
 
 configureSound(state.settings);
 
+/** Counts one event into today's quest counters and drops old days. */
+function withDayStat(
+  map: Record<string, DayStats>,
+  field: keyof DayStats,
+  amount = 1,
+): Record<string, DayStats> {
+  const day = dateKey();
+  const entry = map[day] ?? { plays: 0, bests: 0, casino: 0, coinsWon: 0 };
+  const next: Record<string, DayStats> = { ...map, [day]: { ...entry, [field]: entry[field] + amount } };
+  const keep = Object.keys(next).sort().slice(-STATS_DAYS);
+  const pruned: Record<string, DayStats> = {};
+  for (const key of keep) pruned[key] = next[key];
+  return pruned;
+}
+
+/* -------------------------------------------------------------------- shop */
+
+export type ShopKind = 'avatar' | 'frame' | 'boost';
+export type PurchaseResult = 'ok' | 'owned' | 'poor';
+
+/** Deducts the price and files the item in the inventory in one step. */
+export function buyInventoryItem(item: { id: string; kind: ShopKind; price: number }): PurchaseResult {
+  const price = Math.max(0, Math.round(item.price));
+  const owned =
+    item.kind === 'avatar'
+      ? state.inventory.avatars.includes(item.id)
+      : item.kind === 'frame'
+        ? state.inventory.frames.includes(item.id)
+        : false;
+  if (owned) return 'owned';
+  if (state.coins < price) return 'poor';
+  commit((s) => ({
+    ...s,
+    coins: Math.min(10_000_000, s.coins - price),
+    coinsAt: Date.now(),
+    inventory:
+      item.kind === 'avatar'
+        ? { ...s.inventory, avatars: [...s.inventory.avatars, item.id] }
+        : item.kind === 'frame'
+          ? { ...s.inventory, frames: [...s.inventory.frames, item.id] }
+          : { ...s.inventory, freezes: Math.min(99, s.inventory.freezes + 1) },
+  }));
+  return 'ok';
+}
+
+/** Equips a frame that was bought; null goes back to the default ring. */
+export function equipFrame(id: string | null): boolean {
+  if (id !== null && !state.inventory.frames.includes(id)) return false;
+  if (state.frame === id) return true;
+  commit((s) => ({ ...s, frame: id }));
+  return true;
+}
+
+/* ------------------------------------------------------------------ quests */
+
+/** Marks a completed quest as claimed and pays its reward once per day. */
+export function awardQuestReward(questId: string, coins: number, xp: number, title: string, icon: string): boolean {
+  const day = dateKey();
+  if (state.quests.day === day && state.quests.claimed.includes(questId)) return false;
+  const claimed = state.quests.day === day ? [...state.quests.claimed, questId] : [questId];
+  commit((s) => ({
+    ...s,
+    coins: Math.min(10_000_000, s.coins + Math.max(0, Math.round(coins))),
+    coinsAt: Date.now(),
+    xp: s.xp + Math.max(0, Math.round(xp)),
+    quests: { day, claimed },
+  }));
+  pushToast({
+    kind: 'achievement',
+    title: `+${Math.round(coins)} Coins · +${Math.round(xp)} XP`,
+    body: `Quest erledigt: ${title}`,
+    icon,
+  });
+  sfx.play('win');
+  return true;
+}
+
+/** Consumes a streak freeze for every missed day, if enough are saved up. */
+export function useStreakFreezes(days: number): number {
+  const count = Math.min(days, state.inventory.freezes);
+  if (count <= 0) return 0;
+  commit((s) => ({ ...s, inventory: { ...s.inventory, freezes: s.inventory.freezes - count } }));
+  return count;
+}
+
 export function toggleFavorite(id: string) {
   if (!GAME_MAP[id]) return;
   const isFav = state.favorites.includes(id);
@@ -551,7 +701,8 @@ export function startPlay(id: string) {
       records: { ...s.records, [id]: { ...rec, plays: rec.plays + 1, lastPlayed: now } },
       played: s.played.includes(id) ? s.played : [...s.played, id],
       history: [{ id, at: now, score: 0 }, ...s.history].slice(0, HISTORY_LIMIT),
-      xp: s.xp + 10,
+      xp: s.xp + Math.max(1, Math.round(10 * xpMultiplier())),
+      dailyStats: withDayStat(s.dailyStats, 'plays'),
     };
   });
 }
@@ -564,7 +715,7 @@ export function addPlayTime(id: string, ms: number) {
     return {
       ...s,
       records: { ...s.records, [id]: { ...rec, ms: rec.ms + Math.round(ms) } },
-      xp: s.xp + Math.max(1, Math.round(gained / 4)),
+      xp: s.xp + Math.max(1, Math.round((gained / 4) * xpMultiplier())),
     };
   });
 }
@@ -580,7 +731,8 @@ export function recordScore(id: string, score: number): { isRecord: boolean; pre
       ...s,
       records: { ...s.records, [id]: { ...rec, best: Math.max(rec.best, score), lastPlayed: Date.now() } },
       history,
-      xp: s.xp + 5 + Math.min(45, Math.floor(score / 120)),
+      xp: s.xp + Math.round((5 + Math.min(45, Math.floor(score / 120))) * xpMultiplier()),
+      dailyStats: isRecord && score > 0 ? withDayStat(s.dailyStats, 'bests') : s.dailyStats,
     };
   });
   if (isRecord && score > 0) {
@@ -617,13 +769,14 @@ export function placeBet(stake: number): boolean {
     coins: s.coins - value,
     coinsAt: Date.now(),
     casino: { ...s.casino, wagered: s.casino.wagered + value, rounds: s.casino.rounds + 1 },
+    dailyStats: withDayStat(s.dailyStats, 'casino'),
   }));
   return true;
 }
 
 /** A payout is the total returned by the game, stake included. */
 export function awardCoins(amount: number): void {
-  const boost = casinoBoost();
+  const boost = casinoBoost() * coinMultiplier();
   const value = Math.max(0, Math.round((Number.isFinite(amount) ? amount : 0) * boost));
   if (value <= 0) return;
   commit((s) => ({
@@ -635,6 +788,7 @@ export function awardCoins(amount: number): void {
       won: s.casino.won + value,
       biggestWin: Math.max(s.casino.biggestWin, value),
     },
+    dailyStats: withDayStat(s.dailyStats, 'coinsWon', value),
   }));
 }
 
@@ -724,6 +878,13 @@ export function setDifficulty(gameId: string, level: string) {
 
 /* -------------------------------------------------------------- daily rounds */
 
+function dayGap(from: string, to: string): number {
+  const a = new Date(`${from}T00:00:00`).getTime();
+  const b = new Date(`${to}T00:00:00`).getTime();
+  if (!Number.isFinite(a) || !Number.isFinite(b)) return 0;
+  return Math.round((a - b) / 86_400_000);
+}
+
 export function dailyResult(date: string, gameId: string): number | null {
   const value = state.daily.results[`${date}|${gameId}`];
   return value ?? null;
@@ -740,14 +901,19 @@ export function submitDaily(gameId: string, date: string, score: number) {
   if (previous !== undefined && previous >= score) return;
   const today = dateKey();
   const alreadyToday = state.daily.lastDate === date;
+  const missed = state.daily.lastDate ? Math.max(0, dayGap(date, state.daily.lastDate) - 1) : 0;
+  const covered = missed > 0 ? Math.min(missed, state.inventory.freezes) : 0;
+  const freezeHeld = missed > 0 && covered >= missed;
   let streak = state.daily.streak;
   if (!alreadyToday) {
-    streak = state.daily.lastDate === shiftDay(date, -1) ? state.daily.streak + 1 : 1;
+    streak =
+      state.daily.lastDate === shiftDay(date, -1) || freezeHeld ? state.daily.streak + 1 : 1;
   }
   if (streak < 1) streak = 1;
   commit((s) => ({
     ...s,
-    xp: s.xp + 25,
+    xp: s.xp + Math.round(25 * xpMultiplier()),
+    inventory: covered > 0 ? { ...s.inventory, freezes: s.inventory.freezes - covered } : s.inventory,
     daily: {
       streak,
       lastDate: date === today || s.daily.lastDate === null || date > (s.daily.lastDate ?? '')
@@ -756,6 +922,14 @@ export function submitDaily(gameId: string, date: string, score: number) {
       results: { ...s.daily.results, [key]: Math.max(0, Math.round(score)) },
     },
   }));
+  if (covered > 0) {
+    pushToast({
+      kind: 'info',
+      title: 'Streak-Freeze eingesetzt',
+      body: covered === 1 ? 'Ein verpasster Tag ist abgedeckt.' : `${covered} verpasste Tage abgedeckt.`,
+      icon: '\u2744\ufe0f',
+    });
+  }
   pushDailyScore(gameId, date, score);
   postDailyReport(gameId, GAME_MAP[gameId]?.name ?? gameId, date, score);
 }

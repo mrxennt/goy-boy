@@ -40,6 +40,10 @@ function emptyOwned(local: State, owner: string): State {
     coins: START_COINS,
     coinsAt: 0,
     casino: emptyCasinoStats(),
+    inventory: { avatars: [], frames: [], freezes: 0 },
+    frame: null,
+    quests: { day: '', claimed: [] },
+    dailyStats: {},
     sync: { owner, resetAt: 0 },
   };
 }
@@ -133,9 +137,58 @@ export function mergeStates(local: State, remoteRaw: unknown, owner: string): St
     dailyResults[key] = Math.max(dailyResults[key] ?? 0, num(value));
   }
 
+  /* Bought items are owned on both sides: the union survives, nothing is
+     refunded, and an older account copy cannot take an avatar back. */
+  const remoteInventory = (remote as Partial<State>).inventory;
+  const inventory = {
+    avatars: [
+      ...new Set([
+        ...local.inventory.avatars,
+        ...(Array.isArray(remoteInventory?.avatars) ? remoteInventory.avatars.filter((id) => typeof id === 'string') : []),
+      ]),
+    ].slice(0, 80),
+    frames: [
+      ...new Set([
+        ...local.inventory.frames,
+        ...(Array.isArray(remoteInventory?.frames) ? remoteInventory.frames.filter((id) => typeof id === 'string') : []),
+      ]),
+    ].slice(0, 40),
+    freezes: Math.max(local.inventory.freezes, num(remoteInventory?.freezes)),
+  };
+
+  /* Quest claims belong to a day; a newer day wins, the same day merges. */
+  const remoteQuests = (remote as Partial<State>).quests;
+  let quests = local.quests;
+  if (remoteQuests && typeof remoteQuests.day === 'string') {
+    const claimed = Array.isArray(remoteQuests.claimed) ? remoteQuests.claimed.filter((id) => typeof id === 'string') : [];
+    if (remoteQuests.day > local.quests.day) {
+      quests = { day: remoteQuests.day, claimed };
+    } else if (remoteQuests.day === local.quests.day) {
+      quests = { day: local.quests.day, claimed: [...new Set([...local.quests.claimed, ...claimed])] };
+    }
+  }
+
+  /* Counters from both sides, never summed twice: take the larger value. */
+  const remoteStats = (remote as Partial<State>).dailyStats;
+  const dailyStats: State['dailyStats'] = { ...local.dailyStats };
+  for (const [day, value] of Object.entries(remoteStats ?? {})) {
+    if (!value || typeof value !== 'object') continue;
+    const mine = dailyStats[day];
+    dailyStats[day] = {
+      plays: Math.max(mine?.plays ?? 0, num(value.plays)),
+      bests: Math.max(mine?.bests ?? 0, num(value.bests)),
+      casino: Math.max(mine?.casino ?? 0, num(value.casino)),
+      coinsWon: Math.max(mine?.coinsWon ?? 0, num(value.coinsWon)),
+    };
+  }
+
   return {
     ...local,
     records,
+    inventory,
+    frame: local.frame ?? (remote as Partial<State>).frame ?? null,
+    quests,
+    dailyStats,
     /* Favourites come from this device, so removing one stays removed. */
     favorites: local.favorites,
     played: [

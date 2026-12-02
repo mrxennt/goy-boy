@@ -1,0 +1,195 @@
+.quest-strip {
+  margin: 22px 0;
+  padding: 18px;
+  border-radius: var(--radius-lg);
+  border: 1px solid var(--line);
+  background:
+    radial-gradient(520px 200px at 100% 0%, rgba(34, 211, 238, 0.14), transparent 70%),
+    linear-gradient(160deg, rgba(19, 21, 34, 0.92), rgba(9, 10, 17, 0.96));
+  box-shadow: var(--shadow);
+}
+
+.quest-strip-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 14px;
+  margin-bottom: 14px;
+  flex-wrap: wrap;
+}
+
+.quest-strip-head h2 {
+  font-size: 18px;
+  letter-spacing: -0.02em;
+}
+
+.quest-kicker {
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--cyan);
+  margin-bottom: 4px;
+}
+
+.quest-strip-side {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.quest-badge {
+  font-size: 11px;
+  font-weight: 800;
+  padding: 4px 10px;
+  border-radius: 999px;
+  color: #0b1020;
+  background: linear-gradient(135deg, #a3e635, #22d3ee);
+}
+
+.quest-strip-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+  gap: 10px;
+}
+
+.quests-page {
+  display: grid;
+  gap: 22px;
+}
+
+.quest-list {
+  display: grid;
+  gap: 12px;
+}
+
+.quest-card {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 14px 16px;
+  border-radius: var(--radius);
+  border: 1px solid var(--line);
+  background: linear-gradient(170deg, rgba(19, 21, 34, 0.9), rgba(10, 11, 18, 0.95));
+  transition: border-color 0.18s ease, opacity 0.18s ease;
+}
+
+.quest-card.is-compact {
+  padding: 12px;
+  gap: 10px;
+  align-items: flex-start;
+  flex-wrap: wrap;
+}
+
+.quest-card.is-done {
+  border-color: rgba(163, 230, 53, 0.4);
+}
+
+.quest-card.is-claimed {
+  opacity: 0.62;
+  border-color: rgba(139, 92, 246, 0.35);
+}
+
+.quest-icon {
+  width: 40px;
+  height: 40px;
+  flex-shrink: 0;
+  border-radius: 12px;
+  display: grid;
+  place-items: center;
+  font-size: 20px;
+  background: rgba(139, 92, 246, 0.14);
+  border: 1px solid var(--line);
+}
+
+.quest-body {
+  flex: 1;
+  min-width: 180px;
+  display: grid;
+  gap: 4px;
+}
+
+.quest-top {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.quest-top b {
+  font-size: 13.5px;
+}
+
+.quest-reward {
+  font-size: 11px;
+  font-weight: 800;
+  color: #fde68a;
+  white-space: nowrap;
+}
+
+.quest-body small {
+  font-size: 12px;
+}
+
+.quest-progress {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 2px;
+}
+
+.quest-bar {
+  flex: 1;
+  height: 5px;
+  border-radius: 99px;
+  background: rgba(255, 255, 255, 0.07);
+  overflow: hidden;
+}
+
+.quest-bar span {
+  display: block;
+  height: 100%;
+  border-radius: 99px;
+  background: linear-gradient(90deg, var(--violet), var(--cyan));
+  transition: width 0.4s ease;
+}
+
+.quest-count {
+  font-size: 10.5px;
+  font-weight: 800;
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.quest-state {
+  font-size: 16px;
+  font-weight: 800;
+  color: var(--lime);
+  padding: 0 6px;
+}
+
+.quest-tips h2 {
+  font-size: 15px;
+  margin-bottom: 8px;
+}
+
+.quest-actions {
+  display: flex;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+@media (max-width: 640px) {
+  .quest-card {
+    flex-wrap: wrap;
+  }
+
+  .quest-card .btn {
+    width: 100%;
+  }
+
+  .quest-strip {
+    padding: 14px;
+  }
+}

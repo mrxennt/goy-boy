@@ -157,6 +157,8 @@ function Workspace({ client, session }: { client: SupabaseClient; session: Sessi
   const [reactions, setReactions] = useState<ReactionRow[]>([]);
   const [pinned, setPinned] = useState<MessageRow | null>(null);
   const [polls, setPolls] = useState<Poll[]>([]);
+  const [pollError, setPollError] = useState<string | null>(null);
+  const [votingOption, setVotingOption] = useState<string | null>(null);
   const [inviteOpen, setInviteOpen] = useState(false);
   const [pollOpen, setPollOpen] = useState(false);
   const [online, setOnline] = useState<Set<string>>(new Set());
@@ -485,11 +487,18 @@ function Workspace({ client, session }: { client: SupabaseClient; session: Sessi
   /* Polls of the open chat. */
   const loadPolls = useCallback(
     async (cid: string) => {
-      const { data: pollRows } = await client
+      const { data: pollRows, error: pollLoadError } = await client
         .from('polls')
         .select('id, question, created_at')
         .eq('conversation_id', cid)
         .order('created_at', { ascending: false });
+      /* A slow answer for a chat that is no longer open must not overwrite it. */
+      if (activeRef.current !== cid) return;
+      if (pollLoadError) {
+        setPollError('Umfragen konnten nicht geladen werden.');
+        return;
+      }
+      setPollError(null);
       const rows = (pollRows ?? []) as { id: string; question: string; created_at: string }[];
       if (!rows.length) {
         setPolls([]);
@@ -502,6 +511,7 @@ function Workspace({ client, session }: { client: SupabaseClient; session: Sessi
       ]);
       const options = (optionsResult.data ?? []) as { id: string; poll_id: string; label: string }[];
       const votes = (votesResult.data ?? []) as { poll_id: string; option_id: string; user_id: string }[];
+      if (activeRef.current !== cid) return;
       setPolls(
         rows.map((row) => {
           const pollVotes = votes.filter((vote) => vote.poll_id === row.id);
@@ -689,7 +699,12 @@ function Workspace({ client, session }: { client: SupabaseClient; session: Sessi
   };
 
   const vote = async (pollId: string, optionId: string) => {
+    /* vote_poll replaces the caller's own vote, so picking another answer is
+       a change of mind, not a second vote. */
+    if (votingOption) return;
+    setVotingOption(optionId);
     const { error } = await client.rpc('vote_poll', { p_poll: pollId, p_option: optionId });
+    setVotingOption(null);
     if (error) {
       toast('Abstimmung fehlgeschlagen', friendlyError(error.message));
       return;
@@ -968,7 +983,7 @@ function Workspace({ client, session }: { client: SupabaseClient; session: Sessi
                     </button>
                   ) : null}
                   <button type="button" className="btn btn-ghost btn-sm" onClick={() => setPollOpen(true)}>
-                    Umfrage
+                    📊 Umfrage
                   </button>
                   <button type="button" className="btn btn-ghost btn-sm" onClick={() => void toggleMute()}>
                     {muted ? 'Laut' : 'Stumm'}
@@ -1001,38 +1016,52 @@ function Workspace({ client, session }: { client: SupabaseClient; session: Sessi
                 </div>
               ) : null}
 
+              {pollError ? <p className="chat-poll-error muted tiny">{pollError}</p> : null}
+
               {polls.length ? (
-                <div className="chat-polls">
-                  {polls.map((poll) => (
-                    <article className="chat-poll" key={poll.id}>
-                      <b>{poll.question}</b>
-                      <div className="chat-poll-options">
-                        {poll.options.map((option) => {
-                          const share = poll.totalVotes ? Math.round((option.votes / poll.totalVotes) * 100) : 0;
-                          return (
-                            <button
-                              key={option.id}
-                              type="button"
-                              className={`chat-poll-option ${option.mine ? 'is-mine' : ''}`}
-                              onClick={() => void vote(poll.id, option.id)}
-                            >
-                              <span className="chat-poll-fill" style={{ width: `${share}%` }} aria-hidden />
-                              <span className="chat-poll-label">
-                                {option.mine ? '✓ ' : ''}
-                                {option.label}
-                              </span>
-                              <span className="chat-poll-count">
-                                {option.votes} · {share}%
-                              </span>
-                            </button>
-                          );
-                        })}
-                      </div>
-                      <span className="muted tiny">
-                        {poll.totalVotes} {poll.totalVotes === 1 ? 'Stimme' : 'Stimmen'}
-                      </span>
-                    </article>
-                  ))}
+                <div className="chat-polls" aria-label="Umfragen">
+                  {polls.map((poll) => {
+                    const myVote = poll.options.find((option) => option.mine) ?? null;
+                    return (
+                      <article className="chat-poll" key={poll.id}>
+                        <b>{poll.question}</b>
+                        <div className="chat-poll-options">
+                          {poll.options.map((option) => {
+                            const share = poll.totalVotes ? Math.round((option.votes / poll.totalVotes) * 100) : 0;
+                            return (
+                              <button
+                                key={option.id}
+                                type="button"
+                                className={`chat-poll-option ${option.mine ? 'is-mine' : ''}`}
+                                onClick={() => void vote(poll.id, option.id)}
+                                aria-pressed={option.mine}
+                                aria-label={`${option.label}: ${option.votes} ${option.votes === 1 ? 'Stimme' : 'Stimmen'}, ${share} Prozent`}
+                                disabled={votingOption !== null}
+                                title={
+                                  myVote
+                                    ? 'Tippe eine andere Antwort, um deine Stimme zu ändern.'
+                                    : 'Für diese Antwort stimmen'
+                                }
+                              >
+                                <span className="chat-poll-fill" style={{ width: `${share}%` }} aria-hidden />
+                                <span className="chat-poll-label">
+                                  {option.mine ? '✓ ' : ''}
+                                  {option.label}
+                                </span>
+                                <span className="chat-poll-count">
+                                  {option.votes} · {share}%
+                                </span>
+                              </button>
+                            );
+                          })}
+                        </div>
+                        <span className="muted tiny">
+                          {poll.totalVotes} {poll.totalVotes === 1 ? 'Stimme' : 'Stimmen'}
+                          {myVote ? ' · deine Stimme ist markiert' : ' · tippe eine Antwort zum Abstimmen'}
+                        </span>
+                      </article>
+                    );
+                  })}
                 </div>
               ) : null}
 
@@ -1190,6 +1219,15 @@ function Workspace({ client, session }: { client: SupabaseClient; session: Sessi
                     }
                   }}
                 />
+                <button
+                  type="button"
+                  className="chat-poll-add"
+                  onClick={() => setPollOpen(true)}
+                  aria-label="Umfrage erstellen"
+                  title="Umfrage erstellen"
+                >
+                  📊
+                </button>
                 <button type="button" className="btn btn-primary" onClick={() => void send()} disabled={!draft.trim()}>
                   Senden
                 </button>

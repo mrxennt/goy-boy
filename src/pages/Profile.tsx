@@ -8,6 +8,8 @@ import {
   useAppState,
 } from '../lib/store';
 import { GAMES, getGame } from '../data/games';
+import { frameClassOf } from '../lib/shop';
+import '../shop/shop.css';
 import { Link } from '../lib/router';
 import { formatDate, formatDuration, formatNumber } from '../lib/utils';
 import { FavoriteButton } from '../components/FavoriteButton';
@@ -18,6 +20,8 @@ export function Profile() {
   const stats = deriveStats(state);
   const progress = levelProgress(state.xp);
   const [name, setName] = useState(state.profile.name);
+  const frameClass = frameClassOf(state);
+  const avatars = [...AVATARS, ...state.inventory.avatars.filter((avatar) => !AVATARS.includes(avatar))];
 
   const scores = Object.entries(state.records)
     .filter(([, record]) => record.best > 0)
@@ -29,7 +33,7 @@ export function Profile() {
   return (
     <div className="page profile">
       <header className="profile-hero">
-        <div className="profile-avatar" aria-hidden>
+        <div className={`profile-avatar ${frameClass}`} aria-hidden>
           {state.profile.avatar}
         </div>
         <div className="profile-id">
@@ -65,6 +69,9 @@ export function Profile() {
           </div>
         </div>
         <div className="profile-actions">
+          <Link to="/shop" className="btn btn-outline btn-sm">
+            🛍️ Zum Shop
+          </Link>
           <Link to="/achievements" className="btn btn-outline btn-sm">
             Erfolge ansehen
           </Link>
@@ -76,7 +83,7 @@ export function Profile() {
 
       <section className="avatar-row" aria-label="Profilbild wählen">
         <span className="muted small">Profilbild</span>
-        {AVATARS.map((avatar) => (
+        {avatars.map((avatar) => (
           <button
             key={avatar}
             type="button"
@@ -91,6 +98,9 @@ export function Profile() {
             {avatar}
           </button>
         ))}
+        <Link to="/shop" className="avatar-shop-link">
+          + Mehr im Shop
+        </Link>
       </section>
 
       <section className="stat-grid">

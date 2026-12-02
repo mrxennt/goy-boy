@@ -279,9 +279,6 @@ export function Layout({ children }: { children: ReactNode }) {
                 ) : null}
               </Link>
             ))}
-            <Link to="/chat" className="mobile-link" onClick={() => setMenuOpen(false)}>
-              Chat
-            </Link>
             <Link to="/shop" className="mobile-link" onClick={() => setMenuOpen(false)}>
               Shop
             </Link>

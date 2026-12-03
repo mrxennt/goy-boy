@@ -547,13 +547,15 @@ export default function Chess({ session, game }: GameProps) {
       if (![move.from.r, move.from.c, move.to.r, move.to.c].every(Number.isInteger)) return;
       const current = stateRef.current;
       if (current.turn !== 'b' || resultRef.current) return;
-      const accepted = legalMoves(current, 'b').some(
+      const accepted = legalMoves(current, 'b').find(
         (candidate) =>
           same(candidate.from, move.from) &&
           same(candidate.to, move.to) &&
           (candidate.promotion ?? null) === (move.promotion ?? null),
       );
-      if (accepted) commitMove(move);
+      /* Apply the referee's own move object so a guest cannot smuggle in
+         extra flags such as a castling marker on a normal king move. */
+      if (accepted) commitMove(accepted);
       return;
     }
 
@@ -662,6 +664,27 @@ export default function Chess({ session, game }: GameProps) {
         }
         commitMove(candidates[0]);
         return;
+      }
+      /* Many players castle by clicking the rook after the king. */
+      const king = state.board[selected.r][selected.c];
+      const homeRow = color === 'w' ? 7 : 0;
+      if (
+        piece &&
+        piece.type === 'r' &&
+        piece.color === color &&
+        r === homeRow &&
+        king?.type === 'k' &&
+        selected.r === homeRow &&
+        selected.c === 4
+      ) {
+        const targetC = c === 7 ? 6 : c === 0 ? 2 : -1;
+        const castle = boardMoves.find(
+          (move) => same(move.from, selected) && move.castle && move.to.r === homeRow && move.to.c === targetC,
+        );
+        if (castle) {
+          commitMove(castle);
+          return;
+        }
       }
     }
     if (piece && piece.color === color) {
@@ -910,10 +933,10 @@ export default function Chess({ session, game }: GameProps) {
 
         <p className="game-hint">
           {online
-            ? 'Der Host spielt Weiß, der Gast Schwarz. Figur anklicken, Zielfeld anklicken – alle Regeln inklusive Rochade, En Passant und Umwandlung.'
+            ? 'Der Host spielt Weiß, der Gast Schwarz. Figur anklicken, Zielfeld anklicken – Rochade: König anklicken, dann zwei Felder Richtung Turm oder den Turm selbst. Alle Regeln inklusive En Passant und Umwandlung.'
             : mode === 'local'
-              ? 'Abwechselnd am selben Gerät: Figur anklicken, Zielfeld anklicken. Alle Regeln inklusive Rochade, En Passant und Umwandlung.'
-              : 'Klicke eine weiße Figur und dann das Zielfeld. Alle Regeln inklusive Rochade, En Passant und Umwandlung.'}
+              ? 'Abwechselnd am selben Gerät: Figur anklicken, Zielfeld anklicken. Rochade: König anklicken, dann zwei Felder Richtung Turm oder den Turm selbst. Alle Regeln inklusive En Passant und Umwandlung.'
+              : 'Klicke eine weiße Figur und dann das Zielfeld. Rochade: König anklicken, dann zwei Felder Richtung Turm oder den Turm selbst. Alle Regeln inklusive En Passant und Umwandlung.'}
         </p>
       </div>
     </GameStage>

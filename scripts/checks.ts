@@ -67,6 +67,32 @@ check('chess: king side castling moves both pieces', () => {
   assert.equal(after.board[7][7], null);
 });
 
+check('chess: queen side castling moves both pieces', () => {
+  const board: P[][] = Array.from({ length: 8 }, () => Array<P>(8).fill(null));
+  board[7][4] = { type: 'k', color: 'w' };
+  board[7][0] = { type: 'r', color: 'w' };
+  board[0][4] = { type: 'k', color: 'b' };
+  const state = { board, turn: 'w' as const, castling: { wK: false, wQ: true, bK: false, bQ: false }, enPassant: null };
+  const move = legalMoves(state, 'w').find((candidate) => candidate.castle === 'Q');
+  assert.ok(move, 'queen side castling should be legal');
+  const after = applyMove(state, move);
+  assert.equal(after.board[7][2]?.type, 'k');
+  assert.equal(after.board[7][3]?.type, 'r');
+  assert.equal(after.board[7][0], null);
+  assert.equal(after.castling.wQ, false);
+});
+
+check('chess: castling is illegal through an attacked square', () => {
+  const board: P[][] = Array.from({ length: 8 }, () => Array<P>(8).fill(null));
+  board[7][4] = { type: 'k', color: 'w' };
+  board[7][7] = { type: 'r', color: 'w' };
+  board[0][4] = { type: 'k', color: 'b' };
+  board[0][5] = { type: 'r', color: 'b' };
+  const state = { board, turn: 'w' as const, castling: { wK: true, wQ: false, bK: false, bQ: false }, enPassant: null };
+  assert.equal(inCheck(state, 'w'), false, 'the king itself is not in check');
+  assert.equal(legalMoves(state, 'w').some((candidate) => candidate.castle === 'K'), false);
+});
+
 check('chess: checkmate ends the move list', () => {
   // Fool's mate position: 1. f3 e5 2. g4 Qh4#
   const board: P[][] = Array.from({ length: 8 }, () => Array<P>(8).fill(null));

@@ -1,6 +1,7 @@
 import { supabase } from './supabase';
 import { watchSession } from './leaderboard';
-import { adoptState, exportState, resetToAnonymous, subscribeState } from './store';
+import { adoptState, exportState, resetToAnonymous, subscribeState, updateProfile } from './store';
+import { fetchAccountAvatar } from './avatar';
 import { accountState, mergeStates } from './sync-merge';
 import { takeExplicitSignOut } from './session';
 
@@ -64,6 +65,21 @@ async function pullAndMerge() {
         }
       }
       adoptState(accountState(local, remote, account));
+    }
+
+    /* The picture is part of the account, so it follows to a new device. The
+       display name stays local, as before. A picture removed elsewhere must
+       not come back from this device's copy. */
+    const localAvatar = exportState().profile.avatarUrl;
+    const accountAvatar = await fetchAccountAvatar();
+    /* A change made while the account was being read is the newer choice. */
+    if (exportState().profile.avatarUrl === localAvatar && accountAvatar !== undefined) {
+      if (accountAvatar) {
+        if (localAvatar !== accountAvatar) updateProfile({ avatarUrl: accountAvatar });
+      } else if (localAvatar?.startsWith('https://')) {
+        /* Removed on another device: do not resurrect it from this copy. */
+        updateProfile({ avatarUrl: null });
+      }
     }
 
     /* Everyone with an account belongs to the class feed, so the daily lines

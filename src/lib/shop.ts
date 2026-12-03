@@ -1,4 +1,5 @@
-import { buyInventoryItem, equipFrame, updateProfile } from './store';
+import { buyInventoryItem, equipFrame } from './store';
+import { chooseEmojiAvatar } from './avatar';
 import type { State } from './store';
 import { pushToast } from './toast';
 import { sfx } from './sound';
@@ -109,7 +110,8 @@ export function isOwned(state: State, item: ShopItem): boolean {
 }
 
 export function isEquipped(state: State, item: ShopItem): boolean {
-  if (item.kind === 'avatar') return state.profile.avatar === item.id;
+  /* A photo hides the emoji, so it is not the equipped avatar. */
+  if (item.kind === 'avatar') return !state.profile.avatarUrl && state.profile.avatar === item.id;
   if (item.kind === 'frame') return state.frame === item.id;
   return false;
 }
@@ -139,7 +141,7 @@ export function buyItem(id: string): 'ok' | 'owned' | 'poor' | 'unknown' {
     body: `${item.name} · −${item.price} Coins`,
     icon: item.preview,
   });
-  if (item.kind === 'avatar') updateProfile({ avatar: item.id });
+  if (item.kind === 'avatar') chooseEmojiAvatar(item.id);
   if (item.kind === 'frame') equipFrame(item.id);
   return 'ok';
 }

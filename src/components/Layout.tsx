@@ -244,7 +244,9 @@ export function Layout({ children }: { children: ReactNode }) {
             </button>
 
             <Link to="/profile" className="nav-profile" aria-label="Profil öffnen" title="Profil">
-              <span className="nav-avatar">{profile.avatar}</span>
+              <span className="nav-avatar">
+                {profile.avatarUrl ? <img className="avatar-photo" src={profile.avatarUrl} alt="" /> : profile.avatar}
+              </span>
               <span className="nav-level">Lv {levelOf(xp)}</span>
             </Link>
 

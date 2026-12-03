@@ -16,6 +16,12 @@ await build({
   format: 'esm',
   target: 'node18',
   jsx: 'automatic',
+  /* The logic checks are pure, but their import chain touches src/lib/supabase,
+     which reads Vite's import.meta.env. Node has no import.meta.env. */
+  define: {
+    'import.meta.env.VITE_SUPABASE_URL': '""',
+    'import.meta.env.VITE_SUPABASE_ANON_KEY': '""',
+  },
   logLevel: 'error',
   outfile,
 });

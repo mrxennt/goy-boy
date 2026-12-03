@@ -65,7 +65,9 @@ export function accountState(local: State, remoteRaw: unknown, owner: string): S
   return {
     ...(remoteRaw as State),
     settings: local.settings,
-    profile: local.profile,
+    /* A photo belongs to the account: never carry this device's picture into the
+       account that signs in next. */
+    profile: { ...local.profile, avatarUrl: null },
     sync: { owner, resetAt: resetAtOf(remoteRaw as Partial<State>) },
   };
 }

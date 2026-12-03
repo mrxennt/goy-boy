@@ -2,6 +2,7 @@ import { useEffect, useState, type FormEvent, type ReactNode } from 'react';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { friendlyError, REPORT_REASONS, type MessageRow, type ProfileRow, type ReportReason } from './types';
 import { sfx } from '../lib/sound';
+import { Link } from '../lib/router';
 
 function Modal({ title, onClose, children }: { title: string; onClose: () => void; children: ReactNode }) {
   return (
@@ -203,6 +204,9 @@ export function ProfileDialog({
           <input value={name} maxLength={40} onChange={(event) => setName(event.target.value)} placeholder="Wie dich andere sehen" />
         </label>
         <p className="muted tiny">Andere sehen nur deinen Benutzernamen. Der ist der Weg, über den man dich im Chat findet.</p>
+        <p className="muted tiny">
+          Profilbild: auf der <Link to="/profile">Profilseite</Link> unter „Bild hochladen“.
+        </p>
         <div className="chat-form-sep" />
         <label className="field">
           <span>Neues Passwort (optional)</span>

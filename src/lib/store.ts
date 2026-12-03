@@ -24,7 +24,7 @@ const STATS_DAYS = 14;
 
 export type EffectsMode = 'full' | 'reduced';
 export type Settings = { sfx: boolean; music: boolean; volume: number; effects: EffectsMode };
-export type Profile = { name: string; avatar: string };
+export type Profile = { name: string; avatar: string; avatarUrl: string | null };
 export type GameRecord = { plays: number; best: number; lastPlayed: number; ms: number };
 export type HistoryEntry = { id: string; at: number; score: number };
 export type DailyState = {
@@ -94,7 +94,7 @@ function prefersReducedMotion(): boolean {
 }
 
 const DEFAULT_STATE: State = {
-  profile: { name: 'Player One', avatar: '👾' },
+  profile: { name: 'Player One', avatar: '👾', avatarUrl: null },
   favorites: [],
   records: {},
   history: [],
@@ -349,6 +349,16 @@ export function levelProgress(xp: number): { level: number; into: number; goal: 
   return { level, into, goal: XP_PER_LEVEL, pct: Math.round((into / XP_PER_LEVEL) * 100) };
 }
 
+/**
+ * A profile picture is either an uploaded https link or a small data URL for a
+ * device without an account. Anything else is dropped, so a hand-edited save
+ * cannot point the <img> somewhere surprising.
+ */
+function cleanAvatarUrl(value: unknown): string | null {
+  if (typeof value !== 'string' || value.length > 400_000) return null;
+  return /^(https:\/\/|data:image\/(?:png|jpeg|webp|gif);base64,)/i.test(value) ? value : null;
+}
+
 function sanitize(raw: unknown): State {
   const base: State = JSON.parse(JSON.stringify(DEFAULT_STATE)) as State;
   if (!raw || typeof raw !== 'object') return base;
@@ -357,6 +367,7 @@ function sanitize(raw: unknown): State {
     base.profile = {
       name: data.profile.name.slice(0, 24) || DEFAULT_STATE.profile.name,
       avatar: typeof data.profile.avatar === 'string' ? data.profile.avatar : DEFAULT_STATE.profile.avatar,
+      avatarUrl: cleanAvatarUrl(data.profile.avatarUrl),
     };
   }
   if (Array.isArray(data.favorites)) base.favorites = data.favorites.filter((id) => typeof id === 'string' && GAME_MAP[id]);
@@ -687,6 +698,7 @@ export function updateProfile(patch: Partial<Profile>) {
     profile: {
       name: patch.name !== undefined ? patch.name.slice(0, 24) : s.profile.name,
       avatar: patch.avatar ?? s.profile.avatar,
+      avatarUrl: patch.avatarUrl !== undefined ? cleanAvatarUrl(patch.avatarUrl) : s.profile.avatarUrl,
     },
   }));
 }

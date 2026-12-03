@@ -225,7 +225,7 @@ function OwnerApp({ client }: { client: SupabaseClient }) {
           <span className="eyebrow">Owner</span>
           <h1>Kein Zugriff</h1>
           <p className="muted">
-            Dieses Panel gehört nur dem Owner-Konto <b>oskar</b>. Melde dich mit diesem Konto an.
+            Dieses Panel gehört nur den Owner-Konten. Melde dich mit einem Owner-Konto an.
           </p>
           <Link to="/chat" className="btn btn-outline">
             Zum Chat

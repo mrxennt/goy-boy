@@ -2076,6 +2076,25 @@ ol {
   box-shadow: 0 0 0 2px rgba(139, 92, 246, 0.2);
 }
 
+.avatar-row-sep {
+  width: 1px;
+  height: 22px;
+  background: var(--line);
+  margin: 0 4px;
+}
+
+.avatar-photo {
+  width: 100%;
+  height: 100%;
+  border-radius: inherit;
+  object-fit: cover;
+  display: block;
+}
+
+.avatar-note {
+  margin: 8px 0 0;
+}
+
 .stat-grid {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(168px, 1fr));

@@ -3,6 +3,7 @@ import type { Session, SupabaseClient } from '@supabase/supabase-js';
 import { supabase, supabaseConfigured } from '../lib/supabase';
 import { Link, navigate, useRoute } from '../lib/router';
 import { AuthPanel } from './AuthPanel';
+import { ChatAvatar } from './Avatar';
 import { sfx } from '../lib/sound';
 import { pushToast } from '../lib/toast';
 import {
@@ -860,7 +861,9 @@ function Workspace({ client, session }: { client: SupabaseClient; session: Sessi
       <div className="chat-shell" data-view={mobileView}>
         <aside className="chat-sidebar panel">
           <div className="chat-me">
-            <span className="chat-avatar">{profile ? initials(displayName(profile)) : '…'}</span>
+            <ChatAvatar className="chat-avatar" url={profile?.avatar_url} userId={userId}>
+              {profile ? initials(displayName(profile)) : '…'}
+            </ChatAvatar>
             <div className="chat-me-body">
               <b>{profile ? displayName(profile) : 'Lade Profil…'}</b>
               <span className="muted tiny">@{profile?.username ?? '…'}</span>
@@ -897,10 +900,14 @@ function Workspace({ client, session }: { client: SupabaseClient; session: Sessi
                   className={`chat-item ${conversation.id === activeId ? 'is-active' : ''}`}
                   onClick={() => openConversation(conversation.id)}
                 >
-                  <span className="chat-avatar chat-avatar-sm">
+                  <ChatAvatar
+                    className="chat-avatar chat-avatar-sm"
+                    url={other?.avatar_url}
+                    userId={other?.id}
+                    badge={isOnline ? <span className="chat-online-dot" aria-label="online" /> : null}
+                  >
                     {conversation.kind === 'group' ? '👥' : initials(label)}
-                    {isOnline ? <span className="chat-online-dot" aria-label="online" /> : null}
-                  </span>
+                  </ChatAvatar>
                   <span className="chat-item-body">
                     <span className="chat-item-top">
                       <b>
@@ -1079,7 +1086,13 @@ function Workspace({ client, session }: { client: SupabaseClient; session: Sessi
                   return (
                     <article key={message.id} className={`chat-msg ${mine ? 'is-mine' : ''}`}>
                       {!mine ? (
-                        <span className="chat-avatar chat-avatar-xs">{sender ? initials(displayName(sender)) : '?'}</span>
+                        <ChatAvatar
+                          className="chat-avatar chat-avatar-xs"
+                          url={sender?.avatar_url}
+                          userId={sender?.id}
+                        >
+                          {sender ? initials(displayName(sender)) : '?'}
+                        </ChatAvatar>
                       ) : null}
                       <div className="chat-bubble-wrap">
                         {!mine && active.kind === 'group' ? (

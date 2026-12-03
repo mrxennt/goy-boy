@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { Link } from '../lib/router';
-import { equipFrame, updateProfile, useAppState } from '../lib/store';
+import { equipFrame, useAppState } from '../lib/store';
+import { chooseEmojiAvatar } from '../lib/avatar';
 import type { State } from '../lib/store';
 import { SHOP_ITEMS, buyItem, isEquipped, isOwned, shopItems, type ShopItem } from '../lib/shop';
 import { formatNumber } from '../lib/utils';
@@ -19,7 +20,7 @@ function ItemCard({ item, state, onBuy }: { item: ShopItem; state: State; onBuy:
       return;
     }
     if (item.kind === 'avatar' && !equipped) {
-      updateProfile({ avatar: item.id });
+      chooseEmojiAvatar(item.id);
       sfx.pick();
       return;
     }
@@ -94,7 +95,7 @@ export function ShopPage() {
           <span className="eyebrow">Coins-Shop</span>
           <h1>Shop</h1>
           <p className="page-sub">
-            Coins aus dem Casino werden hier zu Sachen, die bleiben: neue Profilbilder, Rahmen fürs Profil und
+            Coins aus dem Casino werden hier zu Sachen, die bleiben: neue Emoji-Avatare, Rahmen fürs Profil und
             Streak-Freezes für die Tages-Challenge.
           </p>
         </div>
@@ -111,7 +112,7 @@ export function ShopPage() {
 
       <section className="shop-section">
         <div className="section-head">
-          <h2>Profilbilder</h2>
+          <h2>Emoji-Avatare</h2>
           <span className="muted small">
             {state.inventory.avatars.length} von {shopItems('avatar').length} gekauft
           </span>
@@ -130,7 +131,7 @@ export function ShopPage() {
             {state.inventory.frames.length} von {shopItems('frame').length} gekauft
           </span>
         </div>
-        <p className="muted small shop-hint">Der Rahmen liegt um dein Profilbild – im Profil und in der Navigation.</p>
+        <p className="muted small shop-hint">Der Rahmen liegt um dein Profilbild – Foto oder Emoji – im Profil und in der Navigation.</p>
         <div className="shop-grid">
           {shopItems('frame').map((item) => (
             <ItemCard key={item.id} item={item} state={state} onBuy={onBuy} />

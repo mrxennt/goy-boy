@@ -9,6 +9,8 @@ import {
   useAppState,
 } from '../lib/store';
 import { sfx } from '../lib/sound';
+import { chooseEmojiAvatar } from '../lib/avatar';
+import { Link } from '../lib/router';
 
 export function SettingsDialog({ onClose }: { onClose: () => void }) {
   const { settings, profile } = useAppState();
@@ -148,18 +150,26 @@ export function SettingsDialog({ onClose }: { onClose: () => void }) {
               <button
                 key={avatar}
                 type="button"
-                className={`avatar-option ${profile.avatar === avatar ? 'is-active' : ''}`}
+                className={`avatar-option ${!profile.avatarUrl && profile.avatar === avatar ? 'is-active' : ''}`}
                 onClick={() => {
-                  updateProfile({ avatar });
+                  chooseEmojiAvatar(avatar);
                   sfx.pick();
                 }}
                 aria-label={`Avatar ${avatar} wählen`}
-                aria-pressed={profile.avatar === avatar}
+                aria-pressed={!profile.avatarUrl && profile.avatar === avatar}
               >
                 {avatar}
               </button>
             ))}
           </div>
+          <p className="muted tiny">
+            {profile.avatarUrl
+              ? 'Ein Foto ist aktiv. Ein Emoji ersetzt es.'
+              : 'Emoji wählen – oder ein Foto als Profilbild hochladen.'}
+          </p>
+          <Link to="/profile" onClick={onClose} className="btn btn-outline btn-sm">
+            📷 Foto-Profilbild
+          </Link>
         </section>
 
         <section className="settings-group">

@@ -5,11 +5,15 @@
  */
 import assert from 'node:assert/strict';
 
-import { applyMove, inCheck, legalMoves } from '../src/games/chess';
+import { acceptGuestMove, applyMove, castlingMoveForRook, inCheck, legalMoves } from '../src/games/chess';
 import { dailyGameFor, dateKey, dailySeed, shiftDay } from '../src/lib/daily';
 import { hashString, makeRng, shuffled } from '../src/lib/rng';
 
 type P = { type: string; color: 'w' | 'b' } | null;
+
+function emptyBoard(): P[][] {
+  return Array.from({ length: 8 }, () => Array<P>(8).fill(null));
+}
 
 function startPosition() {
   const board: P[][] = Array.from({ length: 8 }, () => Array<P>(8).fill(null));
@@ -54,7 +58,7 @@ check('chess: e2-e4 then check detection on the open file', () => {
 });
 
 check('chess: king side castling moves both pieces', () => {
-  const board: P[][] = Array.from({ length: 8 }, () => Array<P>(8).fill(null));
+  const board = emptyBoard();
   board[7][4] = { type: 'k', color: 'w' };
   board[7][7] = { type: 'r', color: 'w' };
   board[0][4] = { type: 'k', color: 'b' };
@@ -68,7 +72,7 @@ check('chess: king side castling moves both pieces', () => {
 });
 
 check('chess: queen side castling moves both pieces', () => {
-  const board: P[][] = Array.from({ length: 8 }, () => Array<P>(8).fill(null));
+  const board = emptyBoard();
   board[7][4] = { type: 'k', color: 'w' };
   board[7][0] = { type: 'r', color: 'w' };
   board[0][4] = { type: 'k', color: 'b' };
@@ -83,7 +87,7 @@ check('chess: queen side castling moves both pieces', () => {
 });
 
 check('chess: castling is illegal through an attacked square', () => {
-  const board: P[][] = Array.from({ length: 8 }, () => Array<P>(8).fill(null));
+  const board = emptyBoard();
   board[7][4] = { type: 'k', color: 'w' };
   board[7][7] = { type: 'r', color: 'w' };
   board[0][4] = { type: 'k', color: 'b' };
@@ -95,7 +99,7 @@ check('chess: castling is illegal through an attacked square', () => {
 
 check('chess: checkmate ends the move list', () => {
   // Fool's mate position: 1. f3 e5 2. g4 Qh4#
-  const board: P[][] = Array.from({ length: 8 }, () => Array<P>(8).fill(null));
+  const board = emptyBoard();
   board[7][4] = { type: 'k', color: 'w' };
   board[7][3] = { type: 'q', color: 'w' };
   board[7][5] = { type: 'b', color: 'w' };
@@ -111,6 +115,53 @@ check('chess: checkmate ends the move list', () => {
   const state = { board, turn: 'w' as const, castling: { wK: false, wQ: false, bK: false, bQ: false }, enPassant: null };
   assert.equal(inCheck(state, 'w'), true);
   assert.equal(legalMoves(state, 'w').length, 0, 'white should have no legal reply');
+});
+
+check('chess: a rook click maps to the matching castle', () => {
+  const board = emptyBoard();
+  board[7][4] = { type: 'k', color: 'w' };
+  board[7][0] = { type: 'r', color: 'w' };
+  board[7][7] = { type: 'r', color: 'w' };
+  board[0][4] = { type: 'k', color: 'b' };
+  board[0][7] = { type: 'r', color: 'b' };
+  const state = { board, turn: 'w' as const, castling: { wK: true, wQ: false, bK: true, bQ: false }, enPassant: null };
+  assert.equal(castlingMoveForRook(state, 'w', { r: 7, c: 4 }, { r: 7, c: 7 })?.castle, 'K');
+  assert.equal(castlingMoveForRook(state, 'b', { r: 0, c: 4 }, { r: 0, c: 7 })?.castle, 'K');
+  assert.equal(castlingMoveForRook(state, 'w', { r: 7, c: 4 }, { r: 7, c: 0 }), null, 'queen side rights are gone');
+  assert.equal(castlingMoveForRook(state, 'w', { r: 6, c: 4 }, { r: 7, c: 7 }), null, 'king is not on its home square');
+  board[7][5] = { type: 'b', color: 'w' };
+  assert.equal(castlingMoveForRook(state, 'w', { r: 7, c: 4 }, { r: 7, c: 7 }), null, 'path is blocked');
+
+  const blackBoard = emptyBoard();
+  blackBoard[0][4] = { type: 'k', color: 'b' };
+  blackBoard[0][0] = { type: 'r', color: 'b' };
+  blackBoard[7][4] = { type: 'k', color: 'w' };
+  const blackState = { board: blackBoard, turn: 'b' as const, castling: { wK: false, wQ: false, bK: false, bQ: true }, enPassant: null };
+  assert.equal(castlingMoveForRook(blackState, 'b', { r: 0, c: 4 }, { r: 0, c: 0 })?.castle, 'Q');
+});
+
+check('chess: guest moves carry the referee flags', () => {
+  const board = emptyBoard();
+  board[0][4] = { type: 'k', color: 'b' };
+  board[0][7] = { type: 'r', color: 'b' };
+  board[7][4] = { type: 'k', color: 'w' };
+  const state = { board, turn: 'b' as const, castling: { wK: false, wQ: false, bK: true, bQ: false }, enPassant: null };
+  assert.equal(acceptGuestMove(state, { from: { r: 0, c: 4 }, to: { r: 0, c: 6 } })?.castle, 'K');
+  const normal = acceptGuestMove(state, { from: { r: 0, c: 4 }, to: { r: 0, c: 5 }, castle: 'K' });
+  assert.ok(normal);
+  assert.equal(normal.castle, undefined);
+  const after = applyMove(state, normal);
+  assert.equal(after.board[0][7]?.type, 'r', 'the rook must not teleport');
+
+  const pawnBoard = emptyBoard();
+  pawnBoard[0][4] = { type: 'k', color: 'b' };
+  pawnBoard[4][4] = { type: 'p', color: 'b' };
+  pawnBoard[7][4] = { type: 'k', color: 'w' };
+  pawnBoard[4][3] = { type: 'p', color: 'w' };
+  const noEp = { board: pawnBoard, turn: 'b' as const, castling: { wK: false, wQ: false, bK: false, bQ: false }, enPassant: null };
+  assert.equal(acceptGuestMove(noEp, { from: { r: 4, c: 4 }, to: { r: 5, c: 3 }, enPassant: true }), null);
+  const ep = { ...noEp, enPassant: { r: 5, c: 3 } };
+  assert.equal(acceptGuestMove(ep, { from: { r: 4, c: 4 }, to: { r: 5, c: 3 } })?.enPassant, true);
 });
 
 check('rng: same seed gives the same sequence', () => {

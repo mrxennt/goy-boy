@@ -278,6 +278,51 @@ export function legalMoves(state: State, color: Color): Move[] {
   return result;
 }
 
+/**
+ * The castling move a click on the player's own home rook should trigger.
+ * The king must be selected on its home square; legality (rights, empty and
+ * unattacked squares) still comes from the engine's move list.
+ */
+export function castlingMoveForRook(
+  state: State,
+  color: Color,
+  king: Square,
+  rook: Square,
+): Move | null {
+  const homeRow = color === 'w' ? 7 : 0;
+  if (king.r !== homeRow || king.c !== 4) return null;
+  if (rook.r !== homeRow || (rook.c !== 0 && rook.c !== 7)) return null;
+  const kingPiece = state.board[king.r][king.c];
+  const rookPiece = state.board[rook.r][rook.c];
+  if (kingPiece?.type !== 'k' || kingPiece.color !== color) return null;
+  if (rookPiece?.type !== 'r' || rookPiece.color !== color) return null;
+  const targetC = rook.c === 7 ? 6 : 2;
+  return (
+    legalMoves(state, color).find(
+      (move) => same(move.from, king) && Boolean(move.castle) && move.to.r === homeRow && move.to.c === targetC,
+    ) ?? null
+  );
+}
+
+/**
+ * The online host only trusts its own legal move list. The guest's message
+ * picks the move; flags like castle and enPassant come from the referee's
+ * candidate, never from the message.
+ */
+export function acceptGuestMove(state: State, guest: Move): Move | null {
+  if (!guest || !guest.from || !guest.to) return null;
+  if (![guest.from.r, guest.from.c, guest.to.r, guest.to.c].every(Number.isInteger)) return null;
+  if (state.turn !== 'b') return null;
+  return (
+    legalMoves(state, 'b').find(
+      (candidate) =>
+        same(candidate.from, guest.from) &&
+        same(candidate.to, guest.to) &&
+        (candidate.promotion ?? null) === (guest.promotion ?? null),
+    ) ?? null
+  );
+}
+
 function evaluateBoard(board: (Piece | null)[][], color: Color): number {
   let score = 0;
   for (let r = 0; r < 8; r += 1) {
@@ -374,6 +419,7 @@ function thinkingDelayFor(state: State, level: Level = 'normal'): number {
   return Math.min(Math.round(base + complexity + jitter + hesitation), 2800);
 }
 
+const CASTLE_HINT = 'Rochade: König anklicken, dann zwei Felder Richtung Turm oder den Turm selbst.';
 const FILE_NAMES = 'abcdefgh';
 const PIECE_LETTER: Record<PieceType, string> = { p: '', n: 'N', b: 'B', r: 'R', q: 'Q', k: 'K' };
 const FULL_SET: Record<PieceType, number> = { p: 8, n: 2, b: 2, r: 2, q: 1, k: 1 };
@@ -544,17 +590,8 @@ export default function Chess({ session, game }: GameProps) {
     if (data.t === 'move' && isHost) {
       const move = data.move;
       if (!move || !move.from || !move.to) return;
-      if (![move.from.r, move.from.c, move.to.r, move.to.c].every(Number.isInteger)) return;
-      const current = stateRef.current;
-      if (current.turn !== 'b' || resultRef.current) return;
-      const accepted = legalMoves(current, 'b').find(
-        (candidate) =>
-          same(candidate.from, move.from) &&
-          same(candidate.to, move.to) &&
-          (candidate.promotion ?? null) === (move.promotion ?? null),
-      );
-      /* Apply the referee's own move object so a guest cannot smuggle in
-         extra flags such as a castling marker on a normal king move. */
+      if (resultRef.current) return;
+      const accepted = acceptGuestMove(stateRef.current, move);
       if (accepted) commitMove(accepted);
       return;
     }
@@ -666,25 +703,10 @@ export default function Chess({ session, game }: GameProps) {
         return;
       }
       /* Many players castle by clicking the rook after the king. */
-      const king = state.board[selected.r][selected.c];
-      const homeRow = color === 'w' ? 7 : 0;
-      if (
-        piece &&
-        piece.type === 'r' &&
-        piece.color === color &&
-        r === homeRow &&
-        king?.type === 'k' &&
-        selected.r === homeRow &&
-        selected.c === 4
-      ) {
-        const targetC = c === 7 ? 6 : c === 0 ? 2 : -1;
-        const castle = boardMoves.find(
-          (move) => same(move.from, selected) && move.castle && move.to.r === homeRow && move.to.c === targetC,
-        );
-        if (castle) {
-          commitMove(castle);
-          return;
-        }
+      const castle = castlingMoveForRook(state, color, selected, { r, c });
+      if (castle) {
+        commitMove(castle);
+        return;
       }
     }
     if (piece && piece.color === color) {
@@ -933,10 +955,10 @@ export default function Chess({ session, game }: GameProps) {
 
         <p className="game-hint">
           {online
-            ? 'Der Host spielt Weiß, der Gast Schwarz. Figur anklicken, Zielfeld anklicken – Rochade: König anklicken, dann zwei Felder Richtung Turm oder den Turm selbst. Alle Regeln inklusive En Passant und Umwandlung.'
+            ? `Der Host spielt Weiß, der Gast Schwarz. Figur anklicken, Zielfeld anklicken – ${CASTLE_HINT} Alle Regeln inklusive En Passant und Umwandlung.`
             : mode === 'local'
-              ? 'Abwechselnd am selben Gerät: Figur anklicken, Zielfeld anklicken. Rochade: König anklicken, dann zwei Felder Richtung Turm oder den Turm selbst. Alle Regeln inklusive En Passant und Umwandlung.'
-              : 'Klicke eine weiße Figur und dann das Zielfeld. Rochade: König anklicken, dann zwei Felder Richtung Turm oder den Turm selbst. Alle Regeln inklusive En Passant und Umwandlung.'}
+              ? `Abwechselnd am selben Gerät: Figur anklicken, Zielfeld anklicken. ${CASTLE_HINT} Alle Regeln inklusive En Passant und Umwandlung.`
+              : `Klicke eine weiße Figur und dann das Zielfeld. ${CASTLE_HINT} Alle Regeln inklusive En Passant und Umwandlung.`}
         </p>
       </div>
     </GameStage>
